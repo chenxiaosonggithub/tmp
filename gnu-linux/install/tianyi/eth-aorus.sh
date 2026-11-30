@@ -7,7 +7,10 @@ do_tmux() {
 			phys_tmux $1
 			;;
 		docker)
-			docker_tmux $1
+			docker_tmux $1 true
+			;;
+		non_root_docker)
+			docker_tmux $1 false
 			;;
 		vm)
 			vm_tmux $1
@@ -17,7 +20,7 @@ do_tmux() {
 			;;
 		esac
 	elif [ $# -eq 1 ]; then
-		docker_tmux $1
+		docker_tmux $1 true
 	else
 		usage
 	fi
@@ -28,14 +31,22 @@ usage() {
 }
 
 docker_tmux() {
+	local session_name=$1
+	local is_root=$2
+
+	local username=chenxiaosong
+	if [ "$is_root" = "true" ]; then
+		username=root
+	fi
+
 	# 退出tmux立刻回到原来的环境
 	$ssh_cmd " \
-	docker exec -it workspace-fedora bash -c ' \
+	docker exec -it -u $username workspace-fedora bash -c ' \
 	export LC_ALL=zh_CN.UTF-8; \
-	if tmux has-session -t $1 2>/dev/null; then \
-		tmux att -t $1; \
+	if tmux has-session -t $session_name 2>/dev/null; then \
+		tmux att -t $session_name; \
 	else \
-		tmux new -t $1; \
+		tmux new -t $session_name; \
 	fi \
 	'"
 	# 加上下面的，退出tmux不会立刻回到原来的环境
@@ -81,10 +92,10 @@ case "$1" in
 	do_tmux ai vm
 	;;
 3)
-	do_tmux code
+	do_tmux code non_root_docker
 	;;
 4)
-	do_tmux build
+	do_tmux build non_root_docker
 	;;
 5)
 	do_tmux qemu01
