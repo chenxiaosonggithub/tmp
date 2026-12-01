@@ -199,6 +199,12 @@ fedora_docker()
 	cd samba/bootstrap/generated-dists/fedora43/
 	./bootstrap.sh # 时间会比较久
 
+	# 添加新用户
+	useradd -m -s /bin/bash chenxiaosong
+	passwd chenxiaosong
+	dnf install -y sudo
+	usermod -aG wheel chenxiaosong
+
 	setup_nginx
 
 	if [ ! -d "/home/chenxiaosong/code/global-6.6.14" ]; then
