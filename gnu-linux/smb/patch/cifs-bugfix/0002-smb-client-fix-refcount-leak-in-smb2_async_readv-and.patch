@@ -1,0 +1,64 @@
+From 7cb7b0891a0d6b84ef467839b3d89bfb39ecef4c Mon Sep 17 00:00:00 2001
+From: Youling Tang <tangyouling@kylinos.cn>
+Date: Fri, 4 Dec 2026 00:02:38 +0800
+Subject: [PATCH 2/3] smb/client: fix refcount leak in smb2_async_readv() and
+ smb2_async_writev()
+
+See the procedure below:
+
+  netfs_prepare_write
+    netfs_alloc_subrequest
+      refcount_set(&subreq->ref, 2) // one for the list, one for I/O
+
+  smb2_async_writev
+    wdata->mr = smbd_register_mr(...)
+    adjust_credits // fails before submission
+    __set_bit(NETFS_SREQ_NEED_RETRY, ...)
+    cifs_write_subrequest_terminated // MR still registered
+      netfs_write_subrequest_terminated
+        netfs_put_subrequest // drop this I/O's reference
+          __refcount_dec_and_test // 2 -> 1, returns false
+
+  netfs_collect_write_results
+    if (test_bit(NETFS_SREQ_NEED_RETRY, ...)
+    netfs_retry_writes
+      netfs_retry_write_stream
+        netfs_get_subrequest // take an I/O reference for the retry (1 -> 2)
+        netfs_reissue_write
+          netfs_do_issue_write
+            cifs_issue_write // stream->issue_write()
+              __cifs_issue_write
+                smb2_async_writev // wdata->server->ops->async_writev()
+                  wdata->mr = smbd_register_mr(...) // old MR reference leaks
+
+Fixes: 69c3c023af25 ("cifs: Implement netfslib hooks")
+Signed-off-by: Youling Tang <tangyouling@kylinos.cn>
+Reviewed-by: ChenXiaoSong <chenxiaosong@kylinos.cn>
+---
+ fs/smb/client/smb2pdu.c | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/fs/smb/client/smb2pdu.c b/fs/smb/client/smb2pdu.c
+index 74309e063403..8defc8bc7ae8 100644
+--- a/fs/smb/client/smb2pdu.c
++++ b/fs/smb/client/smb2pdu.c
+@@ -5017,6 +5017,8 @@ smb2_async_readv(struct cifs_io_subrequest *rdata)
+ 
+ async_readv_out:
+ 	cifs_small_buf_release(buf);
++	if (rc)
++		smb2_release_io_mr(rdata);
+ 
+ out:
+ 	/* if the send error is retryable, let netfs know about it */
+@@ -5439,6 +5441,7 @@ smb2_async_writev(struct cifs_io_subrequest *wdata)
+ 	}
+ 
+ 	if (rc) {
++		smb2_release_io_mr(wdata);
+ 		trace_smb3_rw_credits(wdata->rreq->debug_id,
+ 				      wdata->subreq.debug_index,
+ 				      wdata->credits.value,
+-- 
+2.55.0
+

@@ -1,0 +1,51 @@
+From c20c5113c16d3328b8dbdf60d1ae4dfb4085785e Mon Sep 17 00:00:00 2001
+From: Youling Tang <tangyouling@kylinos.cn>
+Date: Fri, 4 Dec 2026 00:02:38 +0800
+Subject: [PATCH 3/3] smb/client: remove redundant MR release from
+ cifs_free_subrequest()
+
+See the procedure below:
+
+  smb2_readv_callback // I/O completes
+    smb2_release_io_mr
+      smbd_deregister_mr(subreq->mr);
+      subreq->mr = NULL;
+
+  smb2_async_readv // submission fails
+    smb2_release_io_mr
+      smbd_deregister_mr(subreq->mr);
+      subreq->mr = NULL;
+
+  netfs_put_subrequest // last reference
+    netfs_free_subrequest
+      cifs_free_subrequest // MR pointer is NULL
+
+Signed-off-by: Youling Tang <tangyouling@kylinos.cn>
+Reviewed-by: ChenXiaoSong <chenxiaosong@kylinos.cn>
+---
+ fs/smb/client/file.c | 9 ---------
+ 1 file changed, 9 deletions(-)
+
+diff --git a/fs/smb/client/file.c b/fs/smb/client/file.c
+index fc63b238391d..c7bb478d8baa 100644
+--- a/fs/smb/client/file.c
++++ b/fs/smb/client/file.c
+@@ -769,15 +769,6 @@ static void cifs_free_subrequest(struct netfs_io_subrequest *subreq)
+ 		container_of(subreq, struct cifs_io_subrequest, subreq);
+ 	int rc = subreq->error;
+ 
+-	if (rdata->subreq.source == NETFS_DOWNLOAD_FROM_SERVER) {
+-#ifdef CONFIG_CIFS_SMB_DIRECT
+-		if (rdata->mr) {
+-			smbd_deregister_mr(rdata->mr);
+-			rdata->mr = NULL;
+-		}
+-#endif
+-	}
+-
+ 	if (rdata->credits.value != 0) {
+ 		trace_smb3_rw_credits(rdata->rreq->debug_id,
+ 				      rdata->subreq.debug_index,
+-- 
+2.55.0
+

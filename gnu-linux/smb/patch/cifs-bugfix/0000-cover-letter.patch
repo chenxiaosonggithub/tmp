@@ -1,0 +1,18 @@
+From c20c5113c16d3328b8dbdf60d1ae4dfb4085785e Mon Sep 17 00:00:00 2001
+From: Youling Tang <tangyouling@kylinos.cn>
+Date: Fri, 4 Dec 2026 08:20:55 +0000
+Subject: [PATCH 0/3] fix refcount leak in smb2_async_readv() and smb2_async_writev()
+
+Youling Tang (3):
+  smb/client: factor out smb2_release_io_mr()
+  smb/client: fix refcount leak in smb2_async_readv() and
+    smb2_async_writev()
+  smb/client: remove redundant MR release from cifs_free_subrequest()
+
+ fs/smb/client/file.c    |  9 ---------
+ fs/smb/client/smb2pdu.c | 40 ++++++++++++++++------------------------
+ 2 files changed, 16 insertions(+), 33 deletions(-)
+
+-- 
+2.55.0
+
