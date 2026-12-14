@@ -318,6 +318,19 @@ fedora_vm()
 	cp /home/chenxiaosong/code/tmp/gnu-linux/smb/test/src/ksmbd.conf /usr/local/etc/ksmbd/
 	printf "1\n1\n" | sudo ksmbd.adduser --add root # 这里的用户名必须是系统用户名（在/etc/passwd中有）
 	command cp /home/chenxiaosong/code/blog/course/smb/src/ksmbd-svr-setup.sh ~
+
+	# 自动登录
+	mkdir -p /etc/systemd/system/serial-getty@ttyS0.service.d
+	printf '%s\n' \
+	    '[Service]' \
+	    'ExecStart=' \
+	    'ExecStart=-/sbin/agetty --autologin root --noclear %I $TERM' \
+	    > /etc/systemd/system/serial-getty@ttyS0.service.d/autologin.conf
+	systemctl daemon-reload
+
+	# ssh不用输入yes
+	echo "Host *" >> ~/.ssh/config
+	echo "    StrictHostKeyChecking accept-new" >> ~/.ssh/config
 }
 
 fedora_physical()
