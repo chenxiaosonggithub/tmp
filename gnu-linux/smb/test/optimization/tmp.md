@@ -71,13 +71,14 @@ statbin=$(command -v gnustat || command -v stat)
 # ksmbd: size directory replies by the requested output length
 
 ```sh
+server_ip=192.168.53.210
 # client
-mount -t cifs //192.168.53.210/test /mnt -o username=root,vers=3.1.1,nounix,nohandlecache
-mount -t cifs //192.168.53.210/test /mnt -o username=root,vers=3.1.1,posix,nohandlecache
+mount -t cifs //$server_ip/test /mnt -o vers=3.1.1,nounix,nohandlecache,username=root
+mount -t cifs //$server_ip/test /mnt -o vers=3.1.1,posix,nohandlecache,username=root
 
 # server
 # d=$(mktemp -d ./ksmbd.XXXXXX)
-d=/tmp/s_test
+d=/tmp/s_test/dir-bench
 cd $d
 echo "$d"
 mkdir "$d"/{small,large}
@@ -88,7 +89,7 @@ touch "$d"/small/d{0001..2000}/file
 touch "$d"/large/f{00001..10000}
 
 # client
-d=/mnt
+d=/mnt/dir-bench
 cd "$d" || exit 1
 (
     set -e
@@ -126,11 +127,18 @@ cd "$d" || exit 1
 ```
 
 ```
-find small  median 5.180 s  average 5.106 s
-find large  median 0.150 s  average 0.152 s
+noposix
+find small  median 5.260 s  average 5.206 s
+find large  median 0.140 s  average 0.146 s
+find small  median 3.920 s  average 3.936 s
+find large  median 0.170 s  average 0.174 s
 
-find small  median 4.030 s  average 3.972 s
-find large  median 0.170 s  average 0.170 s
+posix
+find small  median 5.490 s  average 5.568 s
+find large  median 0.180 s  average 0.220 s
+find small  median 3.820 s  average 3.858 s
+find large  median 0.200 s  average 0.198 s
+
 ```
 
 # ksmbd: use a small reply buffer for standalone security queries
@@ -155,12 +163,12 @@ getfacl -cn large
 
 # client
 dnf install -y attr hyperfine jq
-mount -t cifs //192.168.53.210/test /mnt \
-    -o username=root,vers=3.1.1,nounix,nohandlecache
+server_ip=192.168.53.210
+mount -t cifs //$server_ip/test /mnt -o vers=3.1.1,nounix,nohandlecache,username=root
 
 cd /mnt/acl-bench
-getfattr --only-values -n system.smb3_acl small | wc -c
-getfattr --only-values -n system.smb3_acl large | wc -c
+getfattr --only-values -n system.smb3_acl small | wc -c # 96
+getfattr --only-values -n system.smb3_acl large | wc -c # 660
 
 exec 8<small
 exec 9<large
@@ -169,62 +177,54 @@ hyperfine --shell=none --warmup 1 --runs 5 \
     --export-json "$out/time.json" \
     -n small "getfattr --only-values -n system.smb3_acl -- $(printf 'small %.0s' {1..10000})" \
     -n large "getfattr --only-values -n system.smb3_acl -- $(printf 'large %.0s' {1..10000})"
-jq '.results[] | {command, times, median, mean}' "$out/time.json"
+jq '.results[] | {command, median, mean}' "$out/time.json"
 exec 8<&-
 exec 9<&-
 
 
+noposix:
 {
   "command": "small",
-  "times": [
-    12.687588814,
-    11.415903861,
-    11.782764528,
-    11.835791861,
-    12.382734568
-  ],
-  "median": 11.835791861,
-  "mean": 12.020956726400001
+  "median": 9.970444962,
+  "mean": 10.099864080400001
 }
 {
   "command": "large",
-  "times": [
-    12.578623797,
-    12.620595758,
-    12.807613575,
-    12.476428471,
-    12.045621622
-  ],
-  "median": 12.578623797,
-  "mean": 12.5057766446
+  "median": 10.414994587,
+  "mean": 10.2909363696
 }
-
-
 {
   "command": "small",
-  "times": [
-    9.708756981,
-    9.840769983,
-    9.540408852,
-    10.361938371,
-    10.164559246
-  ],
-  "median": 9.840769983,
-  "mean": 9.9232866866
+  "median": 11.807153194,
+  "mean": 11.940933347799998
 }
 {
   "command": "large",
-  "times": [
-    10.038107011,
-    10.333001023,
-    10.041475431,
-    10.815604102,
-    10.336627087
-  ],
-  "median": 10.333001023,
-  "mean": 10.312962930800001
+  "median": 12.342453816,
+  "mean": 12.556945094400001
 }
 
+posix:
+{
+  "command": "small",
+  "median": 9.907835375,
+  "mean": 9.947575323399999
+}
+{
+  "command": "large",
+  "median": 10.470405478,
+  "mean": 10.499173503
+}
+{
+  "command": "small",
+  "median": 12.427055615,
+  "mean": 12.291477369199999
+}
+{
+  "command": "large",
+  "median": 12.83578108,
+  "mean": 12.960107453200001
+}
 ```
 
 # ksmbd: use small reply buffers for fixed-size FSCTLs
@@ -260,18 +260,30 @@ cd /
 rm -r "$d"
 umount /mnt
 
-jq '.results[] | {command, median, mean}' "tmp/time.json"
+jq '.results[] | {command, median, mean}' "/tmp/time.json"
 
+noposix:
 {
   "command": "copy_file_range",
-  "median": 13.13435339334,
-  "mean": 13.06635516194
+  "median": 10.0632566002,
+  "mean": 10.234479245200001
+}
+{
+  "command": "copy_file_range",
+  "median": 12.343900040660001,
+  "mean": 12.190568066260003
 }
 
+posix:
 {
   "command": "copy_file_range",
-  "median": 9.98061307356,
-  "mean": 9.98022963816
+  "median": 10.27487295024,
+  "mean": 10.35125357284
+}
+{
+  "command": "copy_file_range",
+  "median": 12.60651033608,
+  "mean": 12.65051099948
 }
 ```
 
@@ -376,11 +388,17 @@ PY
 cd /
 umount /mnt
 
-plain  median 9.063 s  mean 9.190 s
-named  median 9.148 s  mean 9.140 s
+noposix:
+plain  median 6.273 s  mean 6.239 s
+named  median 6.441 s  mean 6.548 s
+plain  median 9.039 s  mean 9.042 s
+named  median 9.047 s  mean 9.059 s
 
-plain  median 6.045 s  mean 6.075 s
-named  median 5.972 s  mean 5.974 s
+posix:
+plain  median 6.164 s  mean 6.168 s
+named  median 6.468 s  mean 6.471 s
+plain  median 9.432 s  mean 9.378 s
+named  median 9.115 s  mean 9.154 s
 ```
 
 # ksmbd: bound compound reply space for short reads
@@ -389,65 +407,71 @@ named  median 5.972 s  mean 5.974 s
 # client
 dnf install -y cifs-utils python3 hyperfine jq
 
+# server
 (
     set -e
     export LC_ALL=C
-
-    mount -t cifs //192.168.53.210/test /mnt \
-        -o username=root,vers=3.1.1,nounix,mfsymlinks,nohandlecache,actimeo=0
-
-    d=$(mktemp -d /mnt/mfsymlinks.XXXXXX)
+    d=/tmp/s_test/mf-bench
+    mkdir "$d"
     cd "$d"
 
-    # 创建 2388 个符号链接
-    python3 - <<'PY'
-import os
-for i in range(1, 2389):
-    os.symlink("target", f"l{i:04d}")
-PY
+    target=target
+    touch "$target"
+    md5=$(printf '%s' "$target" | md5sum)
 
-    # 测试 readlink 耗时
-    hyperfine --shell=none --warmup 1 --runs 5 \
-        --export-json /tmp/time.json \
-        -n readlink \
-        "readlink -- $(printf 'l%04d ' {1..2388})"
+    # 生成 1067 字节的 mfsymlink 内容
+    printf -v mf 'XSym\n%04d\n%s\n%-1024s' \
+        "${#target}" "${md5%% *}" "$target"$'\n'
 
-    # 打印每次耗时、中位数和平均值，单位为秒
-    jq '.results[] | {command, times, median, mean}' /tmp/time.json
+    for f in l{0001..5000}; do
+        printf '%s' "$mf" > "$f"
+    done
+)
+
+# client
+dnf install -y cifs-utils hyperfine jq
+
+mount -t cifs //192.168.53.210/test /mnt \
+    -o username=root,vers=3.1.1,nounix,mfsymlinks,nohandlecache,actimeo=0
+
+cd /mnt/mf-bench
+
+hyperfine --shell=none --warmup 1 --runs 5 \
+    --export-json /tmp/time.json \
+    -n readlink \
+    "readlink -- $(printf 'l%04d ' {1..5000})"
+
+jq '.results[] | {command, median, mean}' /tmp/time.json
 
     # 清理
     cd /
-    rm -- "$d"/l{0001..2388}
+    rm -- "$d"/l{0001..5000}
     rmdir "$d"
     umount /mnt
-)
 
+noposix:
 {
   "command": "readlink",
-  "times": [
-    4.828874246,
-    4.935909786,
-    5.035406062,
-    4.978707533,
-    4.839604309
-  ],
-  "median": 4.935909786,
-  "mean": 4.9237003872
+  "median": 7.495270473,
+  "mean": 7.4920280074
 }
-
 {
   "command": "readlink",
-  "times": [
-    3.934353888,
-    3.934420715,
-    3.890339944,
-    3.887741935,
-    4.120612075
-  ],
-  "median": 3.934353888,
-  "mean": 3.9534937114
+  "median": 9.15131347,
+  "mean": 9.1764069378
 }
 
+posix:
+{
+  "command": "readlink",
+  "median": 7.477412783,
+  "mean": 7.3852901614
+}
+{
+  "command": "readlink",
+  "median": 9.210687434,
+  "mean": 9.246633936399999
+}
 ```
 
 # ksmbd: use the small WRITE reservation in compound replies
