@@ -12,7 +12,7 @@ passes=${4:?number of 5000-file passes per run}
 [[ $passes =~ ^[1-9][0-9]*$ ]]
 case "$phase" in
     pilot) runs=2 ;;
-    bench) runs=5 ;;
+    bench) runs=10 ;;
     *) exit 2 ;;
 esac
 out=$PWD

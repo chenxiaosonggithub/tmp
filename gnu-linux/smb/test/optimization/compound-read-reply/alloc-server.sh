@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-only
-# Run only after timing. The client synchronizes via the shared results directory.
+# Run only after timing. Synchronize the two consoles via alloc-sync.sh.
 set -euo pipefail
 export LC_ALL=C
 v=${1:?target or parent}
@@ -31,5 +31,4 @@ for mode in nounix posix; do
     done
 done
 await_step end
-rm -- "$signal_file"
 echo complete

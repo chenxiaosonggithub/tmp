@@ -12,17 +12,17 @@ echo 'mode,metric,parent_s,target_s,delta_s,change_pct' > "$summary"
 for m in nounix posix; do
     for v in parent target; do
         prefix=$v-bench-$m
-        jq -e --arg name "readlink-$m-12" '
-            .results | length==1 and (.[0] |
-              .command==$name and (.times|length)==5 and (.exit_codes|length)==5
-              and all(.exit_codes[]; .==0) and all(.times[]; .>0)
-              and (.times|sort|.[2])==.median
-              and (((.times|add/5)-.mean) | fabs)<1e-8)
+        jq -se --arg name "readlink-$m-12" '
+            length==1 and (.[0].results | length==1 and (.[0] |
+              .command==$name and (.times|length)==10 and (.exit_codes|length)==10
+              and all(.exit_codes[]; .==0) and all(.times[]; type=="number" and .>0)
+              and (((.times|sort|(.[4]+.[5])/2)-.median) | fabs)<1e-8
+              and (((.times|add/10)-.mean) | fabs)<1e-8))
         ' "$prefix.json" >/dev/null
         awk '/^Reads:/ {r[++i]=$2; f+=$4}
-             END {exit (i!=2 || r[2]-r[1]!=360000 || f!=0)}' "$prefix.before" "$prefix.after"
+             END {exit (i!=2 || r[2]-r[1]!=660000 || f!=0)}' "$prefix.before" "$prefix.after"
         jq -r --arg m "$m" --arg v "$v" '
-            .results[0] as $r | range(5) as $i |
+            .results[0] as $r | range(10) as $i |
             [$m,$v,($i+1),60000,$r.times[$i],$r.exit_codes[$i]] | @csv
         ' "$prefix.json" >> "$samples"
     done
@@ -32,6 +32,7 @@ for m in nounix posix; do
         [$m,$k,$p[$k],$t[$k],($t[$k]-$p[$k]),(100*($t[$k]-$p[$k])/$p[$k])] | @csv
     ' "parent-bench-$m.json" "target-bench-$m.json" >> "$summary"
 done
+[[ $(wc -l < "$samples") -eq 41 ]]
 mv "$samples" samples.csv
 mv "$summary" summary.csv
 cat summary.csv
