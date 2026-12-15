@@ -1,0 +1,103 @@
+From 14f4afdbeae87144c06668fa7b320c4df60df9d0 Mon Sep 17 00:00:00 2001
+From: ChenXiaoSong <chenxiaosong@kylinos.cn>
+Date: Sun, 13 Dec 2026 06:45:13 +0000
+Subject: [PATCH 4/5] smb/server: limit stream information replies to the
+ requested length
+
+Test steps (Bash, Python 3, KASAN disabled)
+
+  1. server: d=/tmp/s_test/stream-bench
+             mkdir "$d"
+             touch "$d"/{plain,named}
+             setfattr -n 'user.DosStream.one:$DATA' -v abc "$d/named"
+             setfattr -n 'user.DosStream.two:$DATA' -v def "$d/named"
+  2. client: mount -t cifs //$server_ip/test /mnt \
+                 -o vers=3.1.1,username=root,nohandlecache,nounix # or posix
+             cd /mnt/stream-bench
+             python3 - <<'PY'
+             import fcntl, statistics, struct, time
+
+             CIFS_QUERY_INFO = 0xc018cf07
+             hdr = struct.pack("=6I", 1, 22, 0, 0, 16384, 0)
+             buf = bytearray(len(hdr) + 16384)
+
+             def batch(fd):
+                 start = time.perf_counter_ns()
+                 for _ in range(100000):
+                     buf[:len(hdr)] = hdr
+                     fcntl.ioctl(fd, CIFS_QUERY_INFO, buf, True)
+                 return (time.perf_counter_ns() - start) / 1e9
+
+             for name in ("plain", "named"):
+                 with open(name, "rb") as f:
+                     fd = f.fileno()
+                     batch(fd)  # warmup
+                     times = [batch(fd) for _ in range(5)]
+                 print(f"{name} {statistics.median(times):.3f} s")
+             PY
+
+Median of 5 batches (100,000 stream information queries per batch)
+
+  Mount   File     Before (s)  After (s)   Change
+  nounix  plain    27.775      13.757      -50.47%
+  posix   plain    29.900      13.825      -53.76%
+  nounix  named    30.067      13.681      -54.50%
+  posix   named    30.149      12.457      -58.68%
+
+Signed-off-by: ChenXiaoSong <chenxiaosong@kylinos.cn>
+---
+ fs/smb/server/smb2pdu.c | 15 ++++++++++++---
+ 1 file changed, 12 insertions(+), 3 deletions(-)
+
+diff --git a/fs/smb/server/smb2pdu.c b/fs/smb/server/smb2pdu.c
+index 7e9fe95c1d0e..d953360e734d 100644
+--- a/fs/smb/server/smb2pdu.c
++++ b/fs/smb/server/smb2pdu.c
+@@ -1090,6 +1090,12 @@ static size_t smb2_rsp_bound(const struct smb_version_values *vals,
+ 		*req_size = sizeof(*req);
+ 		if (len < *req_size)
+ 			return 0;
++		if (req->InfoType == SMB2_O_INFO_FILE &&
++		    req->FileInfoClass == FILE_STREAM_INFORMATION) {
++			bound = offsetof(struct smb2_query_info_rsp, Buffer) +
++				min(le32_to_cpu(req->OutputBufferLength), vals->max_trans_size);
++			return max(min_payload, bound);
++		}
+ 		bound = smb2_query_info_rsp_bound(req->InfoType, req->FileInfoClass);
+ 		if (!bound)
+ 			return 0;
+@@ -1157,6 +1163,7 @@ int smb2_allocate_rsp_buf(struct ksmbd_work *work)
+ 	size_t large_sz = small_sz + vals->max_trans_size;
+ 	size_t sz = smb2_min_rsp_size(vals, hdr->Command), pad_sz = 0;
+ 	int cmd = le16_to_cpu(hdr->Command);
++	bool stream_info = false;
+ 
+ 	if (cmd == SMB2_QUERY_INFO_HE) {
+ 		struct smb2_query_info_req *req;
+@@ -1170,10 +1177,12 @@ int smb2_allocate_rsp_buf(struct ksmbd_work *work)
+ 		    req->FileInfoClass == FILE_ALL_INFORMATION)
+ 			sz = min(large_sz, sizeof(__be32) +
+ 				 smb2_query_info_rsp_bound(req->InfoType, req->FileInfoClass));
++		else if (req->InfoType == SMB2_O_INFO_FILE &&
++			 req->FileInfoClass == FILE_STREAM_INFORMATION)
++			stream_info = true;
+ 		else if (req->InfoType == SMB2_O_INFO_FILE &&
+ 			 (req->FileInfoClass == FILE_FULL_EA_INFORMATION ||
+-			  req->FileInfoClass == FILE_NORMALIZED_NAME_INFORMATION ||
+-			  req->FileInfoClass == FILE_STREAM_INFORMATION))
++			  req->FileInfoClass == FILE_NORMALIZED_NAME_INFORMATION))
+ 			sz = large_sz;
+ 	}
+ 
+@@ -1185,7 +1194,7 @@ int smb2_allocate_rsp_buf(struct ksmbd_work *work)
+ 		 * Leave room for the padding. kvzalloc() zeroes it.
+ 		 */
+ 		pad_sz = ALIGN(sz - sizeof(__be32), 8) - (sz - sizeof(__be32));
+-	} else if (cmd == SMB2_QUERY_DIRECTORY_HE || cmd == SMB2_IOCTL_HE) {
++	} else if (cmd == SMB2_QUERY_DIRECTORY_HE || cmd == SMB2_IOCTL_HE || stream_info) {
+ 		unsigned int len = get_rfc1002_len(work->request_buf);
+ 		unsigned int req_size;
+ 		size_t bound = smb2_rsp_bound(vals, hdr, len, &req_size);
+-- 
+2.55.0
+

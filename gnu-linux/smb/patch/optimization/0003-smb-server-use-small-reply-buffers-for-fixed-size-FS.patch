@@ -1,0 +1,92 @@
+From 09893e7a951661f5e350f6b400374ece5d154e25 Mon Sep 17 00:00:00 2001
+From: ChenXiaoSong <chenxiaosong@kylinos.cn>
+Date: Sun, 13 Dec 2026 06:31:44 +0000
+Subject: [PATCH 3/5] smb/server: use small reply buffers for fixed-size FSCTLs
+
+Test steps (client, Bash, KASAN disabled)
+
+  mount -t cifs //$server_ip/test /mnt \
+      -o vers=3.1.1,username=root,nohandlecache,nounix # or posix
+  cd "$(mktemp -d /mnt/copy.XXXXXX)"
+  dd if=/dev/urandom of=src bs=4096 count=1000 conv=fsync status=none
+  args=$(awk 'BEGIN {
+      for (i = 0; i < 1000; i++) {
+          off = i * 4096
+          printf " -c \"copy_range -s %d -d %d -l 4096 src\"", off, off
+      }
+  }')
+  hyperfine --shell=bash --warmup 1 --runs 5 \
+      --prepare 'dd if=/dev/zero of=dst bs=4096 count=1000 conv=fsync status=none' \
+      --conclude 'cmp src dst' --export-json /tmp/time.json \
+      -n copy_file_range \
+      "for i in {1..60}; do xfs_io $args dst || exit 1; done"
+  jq '.results[0].median' /tmp/time.json
+
+Median of 5 batches (60,000 4 KiB copies per batch)
+
+  Mount   Before (s)  After (s)   Change
+  nounix  33.926      14.942      -55.96%
+  posix   33.514      13.930      -58.43%
+
+Signed-off-by: ChenXiaoSong <chenxiaosong@kylinos.cn>
+---
+ fs/smb/server/smb2pdu.c | 29 +++++++++++++++++++++++++----
+ 1 file changed, 25 insertions(+), 4 deletions(-)
+
+diff --git a/fs/smb/server/smb2pdu.c b/fs/smb/server/smb2pdu.c
+index fbf9c94c7db6..7e9fe95c1d0e 100644
+--- a/fs/smb/server/smb2pdu.c
++++ b/fs/smb/server/smb2pdu.c
+@@ -1050,6 +1050,30 @@ static size_t smb2_rsp_bound(const struct smb_version_values *vals,
+ 	case SMB2_CLOSE:
+ 		*req_size = sizeof(struct smb2_close_req);
+ 		break;
++	case SMB2_IOCTL: {
++		const struct smb2_ioctl_req *req = (const void *)hdr;
++
++		*req_size = sizeof(*req);
++		if (len < *req_size)
++			return 0;
++		/* These FSCTLs return at most a 64-byte object ID buffer. */
++		switch (le32_to_cpu(req->CtlCode)) {
++		case FSCTL_GET_COMPRESSION:
++		case FSCTL_SET_COMPRESSION:
++		case FSCTL_CREATE_OR_GET_OBJECT_ID:
++		case FSCTL_VALIDATE_NEGOTIATE_INFO:
++		case FSCTL_SRV_REQUEST_RESUME_KEY:
++		case FSCTL_SRV_COPYCHUNK:
++		case FSCTL_SRV_COPYCHUNK_WRITE:
++		case FSCTL_SET_SPARSE:
++		case FSCTL_SET_ZERO_DATA:
++		case FSCTL_FILE_LEVEL_TRIM:
++		case FSCTL_DUPLICATE_EXTENTS_TO_FILE:
++			return min_payload;
++		default:
++			return 0;
++		}
++	}
+ 	case SMB2_QUERY_DIRECTORY: {
+ 		const struct smb2_query_directory_req *req = (const void *)hdr;
+ 
+@@ -1134,9 +1158,6 @@ int smb2_allocate_rsp_buf(struct ksmbd_work *work)
+ 	size_t sz = smb2_min_rsp_size(vals, hdr->Command), pad_sz = 0;
+ 	int cmd = le16_to_cpu(hdr->Command);
+ 
+-	if (cmd == SMB2_IOCTL_HE)
+-		sz = large_sz;
+-
+ 	if (cmd == SMB2_QUERY_INFO_HE) {
+ 		struct smb2_query_info_req *req;
+ 
+@@ -1164,7 +1185,7 @@ int smb2_allocate_rsp_buf(struct ksmbd_work *work)
+ 		 * Leave room for the padding. kvzalloc() zeroes it.
+ 		 */
+ 		pad_sz = ALIGN(sz - sizeof(__be32), 8) - (sz - sizeof(__be32));
+-	} else if (cmd == SMB2_QUERY_DIRECTORY_HE) {
++	} else if (cmd == SMB2_QUERY_DIRECTORY_HE || cmd == SMB2_IOCTL_HE) {
+ 		unsigned int len = get_rfc1002_len(work->request_buf);
+ 		unsigned int req_size;
+ 		size_t bound = smb2_rsp_bound(vals, hdr, len, &req_size);
+-- 
+2.55.0
+

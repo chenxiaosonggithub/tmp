@@ -1,0 +1,68 @@
+From df94147fc4243fbf4655ff640b756c04117869db Mon Sep 17 00:00:00 2001
+From: ChenXiaoSong <chenxiaosong@kylinos.cn>
+Date: Sun, 13 Dec 2026 07:15:10 +0000
+Subject: [PATCH 5/5] smb/server: bound compound reply space for short reads
+
+Test steps (Bash, KASAN disabled)
+
+  1. server: d=/tmp/s_test/mf-bench-26b186ebf6d4
+             mkdir "$d"
+             cd "$d"
+             target=target
+             touch "$target"
+             md5=$(printf '%s' "$target" | md5sum)
+             printf -v mf 'XSym\n%04d\n%s\n%-1024s' \
+                 "${#target}" "${md5%% *}" "$target"$'\n'
+             for f in l{0001..5000}; do
+                 printf '%s' "$mf" > "$f"
+             done
+  2. client: opts=vers=3.1.1,username=root,mfsymlinks,nohandlecache
+             mount -t cifs //$server_ip/test /mnt \
+                 -o "$opts,actimeo=0,nounix" # or posix
+             cd /mnt/mf-bench-26b186ebf6d4
+             list=$(mktemp)
+             for i in {1..12}; do
+                 printf '%s\n' l{0001..5000}
+             done > "$list"
+             hyperfine --shell=none --warmup 1 --runs 10 \
+                 --export-json /tmp/time.json -n readlink \
+                 "xargs -a $list -n 5000 readlink --"
+             jq '.results[0].median' /tmp/time.json
+             rm "$list"
+
+Median of 10 batches (60,000 readlink calls per batch)
+
+  Mount   Before (s)  After (s)   Change
+  nounix  24.604      15.402      -37.40%
+  posix   23.764      13.504      -43.18%
+
+Signed-off-by: ChenXiaoSong <chenxiaosong@kylinos.cn>
+---
+ fs/smb/server/smb2pdu.c | 11 +++++++++++
+ 1 file changed, 11 insertions(+)
+
+diff --git a/fs/smb/server/smb2pdu.c b/fs/smb/server/smb2pdu.c
+index d953360e734d..6a5ef655a011 100644
+--- a/fs/smb/server/smb2pdu.c
++++ b/fs/smb/server/smb2pdu.c
+@@ -1050,6 +1050,17 @@ static size_t smb2_rsp_bound(const struct smb_version_values *vals,
+ 	case SMB2_CLOSE:
+ 		*req_size = sizeof(struct smb2_close_req);
+ 		break;
++	case SMB2_READ: {
++		const struct smb2_read_req *req = (const void *)hdr;
++
++		*req_size = sizeof(*req);
++		if (len < *req_size || req->Channel != SMB2_CHANNEL_NONE ||
++		    le32_to_cpu(req->Length) > vals->max_read_size)
++			return 0;
++		/* The next header offset includes the separate data iov. */
++		bound = offsetof(struct smb2_read_rsp, Buffer) + le32_to_cpu(req->Length);
++		return max(min_payload, bound);
++	}
+ 	case SMB2_IOCTL: {
+ 		const struct smb2_ioctl_req *req = (const void *)hdr;
+ 
+-- 
+2.55.0
+
