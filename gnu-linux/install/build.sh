@@ -149,17 +149,20 @@ menuconfig)
 modules)
 	echo "$make_cmd"
 	time {
+		olddefconfig && \
 		modules
 	}
 	;;
 modules_install)
 	time {
+		olddefconfig && \
 		modules && \
 		modules_install
 	}
 	;;
 Image)
 	time {
+		olddefconfig && \
 		Image
 	}
 	;;
