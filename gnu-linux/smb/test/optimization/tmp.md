@@ -68,66 +68,6 @@ statbin=$(command -v gnustat || command -v stat)
 }
 ```
 
-# ksmbd: use small reply buffers for fixed-size FSCTLs
-
-```sh
-# client
-mount -t cifs //192.168.53.210/test /mnt \
-    -o username=root,vers=3.1.1,nounix,nohandlecache
-
-d=$(mktemp -d /mnt/copy.XXXXXX)
-cd "$d"
-
-dd if=/dev/urandom of=src bs=4096 count=1000 conv=fsync status=none
-
-args=$(awk 'BEGIN {
-    for (i = 0; i < 1000; i++)
-        printf " -c \"copy_range -s %d -d %d -l 4096 src\"", i*4096, i*4096
-}')
-
-grep 'IOCTLs:' /proc/fs/cifs/Stats
-
-hyperfine --shell=bash --warmup 1 --runs 5 \
-    --prepare 'dd if=/dev/zero of=dst bs=4096 count=1000 conv=fsync status=none' \
-    --export-json /tmp/time.json \
-    -n copy_file_range \
-    "for i in {1..10}; do xfs_io $args dst || exit 1; done"
-
-grep 'IOCTLs:' /proc/fs/cifs/Stats
-
-cmp src dst && echo PASS
-
-cd /
-rm -r "$d"
-umount /mnt
-
-jq '.results[] | {command, median, mean}' "/tmp/time.json"
-
-noposix:
-{
-  "command": "copy_file_range",
-  "median": 10.0632566002,
-  "mean": 10.234479245200001
-}
-{
-  "command": "copy_file_range",
-  "median": 12.343900040660001,
-  "mean": 12.190568066260003
-}
-
-posix:
-{
-  "command": "copy_file_range",
-  "median": 10.27487295024,
-  "mean": 10.35125357284
-}
-{
-  "command": "copy_file_range",
-  "median": 12.60651033608,
-  "mean": 12.65051099948
-}
-```
-
 # ksmbd: bound variable IOCTL replies by MaxOutputResponse
 
 ```sh
