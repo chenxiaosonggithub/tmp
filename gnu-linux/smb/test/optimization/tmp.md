@@ -123,8 +123,3 @@ SEEK_HOLE  median 8.559 s  mean 8.543 s
 FIEMAP     median 4.258 s  mean 4.212 s
 ```
 
-# ksmbd: use the small WRITE reservation in compound replies
-
-```sh
-
-```
