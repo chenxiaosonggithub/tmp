@@ -123,65 +123,6 @@ SEEK_HOLE  median 8.559 s  mean 8.543 s
 FIEMAP     median 4.258 s  mean 4.212 s
 ```
 
-# ksmbd: limit stream information replies to the requested length
-
-```sh
-# server
-dnf install -y attr
-
-d=/tmp/s_test/stream-bench
-mkdir -p "$d"
-touch "$d"/{plain,named}
-
-# 添加两个命名流
-setfattr -n 'user.DosStream.one:$DATA' -v abc "$d/named"
-setfattr -n 'user.DosStream.two:$DATA' -v def "$d/named"
-
-# client
-mount -t cifs //192.168.53.210/test /mnt \
-    -o username=root,vers=3.1.1,nounix,nohandlecache
-
-cd /mnt/stream-bench
-
-python3 - <<'PY'
-import fcntl, statistics, struct, time
-
-CIFS_QUERY_INFO = 0xc018cf07
-hdr = struct.pack("=6I", 1, 22, 0, 0, 16384, 0)
-buf = bytearray(len(hdr) + 16384)
-
-def batch(fd):
-    start = time.perf_counter()
-    for _ in range(10000):
-        buf[:len(hdr)] = hdr
-        fcntl.ioctl(fd, CIFS_QUERY_INFO, buf, True)
-    return time.perf_counter() - start
-
-for name in ("plain", "named"):
-    with open(name, "rb") as f:
-        fd = f.fileno()
-        batch(fd)  # warmup
-        times = [batch(fd) for _ in range(5)]
-    print(f"{name}  median {statistics.median(times):.3f} s  "
-          f"mean {statistics.mean(times):.3f} s")
-PY
-
-cd /
-umount /mnt
-
-noposix:
-plain  median 6.273 s  mean 6.239 s
-named  median 6.441 s  mean 6.548 s
-plain  median 9.039 s  mean 9.042 s
-named  median 9.047 s  mean 9.059 s
-
-posix:
-plain  median 6.164 s  mean 6.168 s
-named  median 6.468 s  mean 6.471 s
-plain  median 9.432 s  mean 9.378 s
-named  median 9.115 s  mean 9.154 s
-```
-
 # ksmbd: bound compound reply space for short reads
 
 ```sh
