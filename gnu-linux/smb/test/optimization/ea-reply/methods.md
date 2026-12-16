@@ -1,0 +1,170 @@
+# 复测 ksmbd 扩展属性查询耗时
+
+用两台 Fedora x86_64 虚拟机。qemu99 是 CIFS 客户端，qemu98 是 ksmbd 服务端。在两台机和编译环境均可访问的、独立于被测 SMB 共享的空目录中放入本目录的 `*.sh`，创建 `results/`。两台虚拟机以 root 在该目录中执行命令。
+
+依赖 Bash、attr、cifs-utils、util-linux、coreutils、awk、jq 和 hyperfine。汇总用 Python 3。计时外核验用 tracefs、函数跟踪、kmem 和系统调用事件。两版使用相同的虚拟机启动参数、网络、内核配置、客户端工具、服务配置与数据。目标版先测，父版后测。
+
+## 1. 编译并启动
+
+在构建终端进入 `/home/chenxiaosong/code/kernel-for-ai`，记录分支、HEAD 和第一父提交。下列路径是本次环境的值，复测时让 `out` 指向新工作目录中的 `results`。
+
+```bash
+out=/home/chenxiaosong/code/tmp/gnu-linux/smb/test/optimization/ea-reply/results
+orig_branch=$(git symbolic-ref --short HEAD) &&
+orig_head=$(git rev-parse HEAD) &&
+target=12a89e85663c9d8cc4d2a6ec3269ee0c5e9ae2ce &&
+parent=$(git rev-parse "$target^1") &&
+git diff --quiet && git diff --cached --quiet &&
+git checkout --detach "$target"
+```
+
+两版都执行下列构建和检查。先设 `v=target`，切换父版后改为 `v=parent`。检查 olddefconfig、bzImage、modules、modules_install 的输出，任何阶段失败都停止测试。构建脚本的最后一条命令可能掩盖前面的失败。
+
+```bash
+v=target
+log=$(mktemp)
+bash ../x86_64-build.sh all > "$log" 2>&1
+rc=$?
+{
+    git rev-parse HEAD
+    printf 'build_rc=%s\n' "$rc"
+    grep -Ei 'fail!|error:|\*\*\*|warning:|^Kernel:|ksmbd.ko|DEPMOD|configuration written|No change to|^real' "$log"
+    grep CONFIG_KASAN x86_64-build/.config
+    sha256sum x86_64-build/{.config,arch/x86/boot/bzImage,mod/lib/modules/*/kernel/fs/smb/{client/cifs,server/ksmbd}.ko}
+    for f in x86_64-build/{vmlinux,fs/smb/{client/cifs,server/ksmbd}.ko}; do
+        echo "$f"
+        readelf -n "$f" | grep 'Build ID'
+    done
+    note_file=$(mktemp) &&
+    objcopy -O binary -j .notes x86_64-build/vmlinux "$note_file" &&
+    sha256sum < "$note_file" | sed 's/  -$/  vmlinux.notes/' &&
+    rm -- "$note_file"
+} | tee "$out/$v-build.log"
+```
+
+每次编译通过后重新启动两台虚拟机。分别在 `/home/chenxiaosong/qemu-kernel/vm/99.fedora/` 和 `98.fedora/` 下运行 `bash start.sh`。用构建时提取的 vmlinux .notes 摘要核对两台机器的 `/sys/kernel/notes`。确认登录的系统、`uname -r`、启动 ID 和地址，检查运行时模块 Build ID 与本次构建一致。两版内核版本字符串相同，单看 `uname -r` 无法区分。
+
+## 2. 固定服务端和数据
+
+两台虚拟机都设 `v=target` 和 `set -o pipefail`。父版改成 `v=parent`。在 qemu98 上确认 ksmbd 未运行、`[test]` 指向 `/tmp/s_test`，用 `lsblk -f` 核实已有测试盘。挂载同一个 ext4 卷，不重新格式化。保持 `/usr/local/etc/ksmbd/ksmbd.conf` 不变。
+
+```bash
+uuid=159fd87e-6ac3-4d44-b803-3345f43a6f15
+mkdir /tmp/s_test &&
+mount -t ext4 -U "$uuid" /tmp/s_test &&
+systemctl start ksmbd &&
+systemctl is-active ksmbd
+ip -4 -br addr show dev ens2
+```
+
+用 [server.sh](server.sh) 只创建一次测试树。首次准备数据时运行 `bash server.sh create`。它把随机目录名写入工作目录的 `name`，在被测共享下创建两棵树。每棵树包括一个目录和 1,999 个空文件。`plain` 下无用户扩展属性，`attr` 下每个对象均有且仅有 `user.bench="abc"`。本次在预检阶段完成创建，正式测试前重新启动了两台虚拟机。
+
+正式测试时两版都执行如下命令。脚本检查卷、文件数、大小和属性，打印文件相对路径与 inode 号组成的清单摘要。父版不再创建或写入文件。确认无其他客户端和请求后再开始。
+
+```bash
+bash server.sh reuse | tee "results/$v-verify.log" &&
+cat /proc/fs/ksmbd/server > "results/$v.before" &&
+grep -E '^clients:[[:space:]]+0$' "results/$v.before"
+```
+
+## 3. 客户端计时
+
+qemu99 上检查 `/mnt` 空闲且无其他 CIFS 工作负载。使用 qemu98 的实际 IP。密码通过环境变量传给 mount.cifs。
+
+```bash
+server=192.168.53.107
+read -rs -p 'SMB password ' PASSWD
+echo
+export PASSWD
+bash client.sh "$server" bench > "results/$v-bench.log" 2>&1
+echo "bench_rc=$?"
+tail -3 "results/$v-bench.log"
+mountpoint /mnt
+```
+
+[client.sh](client.sh) 先挂载 `nounix`，卸载后再挂载 `posix`。每次都检查 `findmnt` 的来源、类型与实际选项。每种挂载依次测 `plain` 和 `attr`。如下为单轮的核心操作，已包含在脚本中，无需另跑。
+
+```bash
+# 挂载选项为 username=root,vers=3.1.1,$mode,actimeo=3600,nohandlecache,closetimeo=0
+tmp=$(mktemp -d /dev/shm/ea.XXXXXX)
+(
+    cd "/mnt/$(cat name)" || exit 1
+    # plain 扫 56 遍。测 attr 时改成 cmd=$(printf ' attr%.0s' {1..14})
+    cmd=$(printf ' plain%.0s' {1..56})
+    env -u PASSWD hyperfine --shell=none --runs 1 --style none \
+        --output "$tmp/out" --export-json "$tmp/run.json" "getfattr -R -d$cmd"
+)
+rm -- "$tmp/out" "$tmp/run.json"
+rmdir "$tmp"
+```
+
+- 每轮只启动一个 getfattr 进程，用重复的路径参数控制扫描次数。第 0 轮完整预热，第 1～5 轮统计。耗时包括进程启动、遍历、SMB 往返和向客户端 tmpfs 写出结果。准备数据、挂载、读取计数、校验结果及跟踪都在计时外。
+- `actimeo=3600` 避免两版因运行时长不同而触发不同次数的普通属性重验。每轮前后读 `/proc/fs/cifs/Stats`，取增量核验实际请求量。`plain` 输出必须为空，`attr` 每轮须返回 28,000 组正确的路径和属性值。任何错误、重连或耗时不超过 10 秒均中止。若环境更快，须同步增加两版对应的扫描次数与脚本中的预期计数，整组重测。
+- 预检用短扫描确定工作量。正式轮两版都以固定次数运行，不能按时间停止工作负载。不同目录树的遍历量和输出量不同，只在挂载方式与目录树均相同的两版之间计算差值。
+
+计时完成后在 qemu98 运行 `cat /proc/fs/ksmbd/server > "results/$v.after"`。此快照覆盖预热、正式轮、挂载与卸载。确认 qemu99 的日志结尾为 `complete bench` 且已卸载，再进入下步。
+
+## 4. 计时外跟踪与对照
+
+先在 qemu99 执行下列命令。脚本会重新挂载两种模式，并在每次挂载后等待输入。
+
+```bash
+bash client.sh "$server" trace 2>&1 | tee "results/$v-trace-client.log"
+```
+
+看到 `READY nounix` 时，在 qemu98 执行下列命令。看到 `TRACING` 后在 qemu99 按回车，等到 `DONE nounix` 后在 qemu98 按回车。服务端退出跟踪后在 qemu99 再按回车。看到 `READY posix` 时将 `mode` 改为 `posix`，重复操作。
+
+```bash
+mode=nounix
+bash trace-server.sh 2>&1 | tee "results/$v-$mode-trace.log"
+```
+
+[trace-client.sh](trace-client.sh) 对每棵树中的 4 个文件执行 `getfattr -d`，记录列举属性与读取属性的系统调用次数。[trace-server.sh](trace-server.sh) 建立独立的 tracefs 实例，记录 ksmbd 函数调用和 `kmem:kmalloc` 事件。用 [check-trace.sh](check-trace.sh) 按工作线程核对 `smb2_allocate_rsp_buf → bytes_req → smb2_open → smb2_query_info → smb2_get_ea → smb2_close`，排除普通路径查询。
+
+另做一次只挂载、卸载的对照，核实 ksmbd 状态计数。按下列顺序在对应虚拟机执行。
+
+```bash
+# qemu98
+cat /proc/fs/ksmbd/server > "results/$v-ctrl.before"
+# qemu99
+bash client.sh "$server" control > "results/$v-control.log" 2>&1
+unset PASSWD
+mountpoint /mnt
+# qemu98
+cat /proc/fs/ksmbd/server > "results/$v-ctrl.after"
+```
+
+## 5. 更换内核、清理及复算
+
+在 qemu98 确认客户端已断开。目标版保留测试树和 `name`，父版完成全部测试后才删除本次创建的数据。两版均停止服务并卸载测试卷。
+
+```bash
+if [[ $v == parent ]]; then
+    bash server.sh cleanup && rm -- name
+fi
+grep -Eq '^clients:[[:space:]]+0$' /proc/fs/ksmbd/server &&
+systemctl stop ksmbd &&
+umount /tmp/s_test &&
+rmdir /tmp/s_test
+```
+
+完成目标版后在原构建终端执行 `git diff --quiet && git diff --cached --quiet && git checkout --detach "$parent"`，用相同命令编译。重新启动两台虚拟机，设置 `v=parent`，复用相同的数据盘与工作目录，重复第 2～5 步。
+
+两版完成后，从工作目录运行如下命令。可以直接用本目录附带的日志复算，不需要虚拟机。先核对构建、实际挂载及数据，再检查跟踪和逐轮计数。汇总按第 1～5 轮计算每组中位数和均值，差值为父版减目标版，百分比为差值除以父版乘 100。
+
+```bash
+(
+    cd results &&
+    bash ../verify.sh &&
+    bash ../check-trace.sh &&
+    bash ../summarize.sh
+)
+```
+
+比较完成后在原构建终端恢复分支。此操作保留父版构建产物。
+
+```bash
+git checkout "$orig_branch" &&
+test "$(git branch --show-current)" = "$orig_branch" &&
+test "$(git rev-parse HEAD)" = "$orig_head"
+```
