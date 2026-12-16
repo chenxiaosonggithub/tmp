@@ -1,0 +1,102 @@
+--- a/lib/smb2-cmd-negotiate.c
++++ b/lib/smb2-cmd-negotiate.c
+@@ -54,6 +54,33 @@
+ #include "smb2.h"
+ #include "libsmb2.h"
+ #include "libsmb2-private.h"
++#include <stdio.h>
++
++/* This copy is linked into the POSIX benchmark only. */
++#define SMB2_POSIX_EXTENSIONS_AVAILABLE 0x0100
++static const uint8_t posix_tag[16] = {
++        0x93, 0xad, 0x25, 0x50, 0x9c, 0xb4, 0x11, 0xe7,
++        0xb4, 0x23, 0x83, 0xde, 0x96, 0x8b, 0xcd, 0x7c
++};
++
++static int
++smb2_encode_posix_context(struct smb2_context *smb2, struct smb2_pdu *pdu)
++{
++        struct smb2_iovec *iov;
++        uint8_t *buf = calloc(1, 8 + sizeof(posix_tag));
++
++        if (!buf) {
++                return -1;
++        }
++        iov = smb2_add_iovector(smb2, &pdu->out, buf, 8 + sizeof(posix_tag), free);
++        if (!iov) {
++                return -1;
++        }
++        smb2_set_uint16(iov, 0, SMB2_POSIX_EXTENSIONS_AVAILABLE);
++        smb2_set_uint16(iov, 2, sizeof(posix_tag));
++        memcpy(buf + 8, posix_tag, sizeof(posix_tag));
++        return 0;
++}
+ 
+ static int
+ smb2_encode_preauth_context(struct smb2_context *smb2, struct smb2_pdu *pdu)
+@@ -163,6 +190,13 @@
+                         return -1;
+                 }
+                 req->negotiate_context_count++;
++
++                if (smb2_get_opaque(smb2)) {
++                        if (smb2_encode_posix_context(smb2, pdu)) {
++                                return -1;
++                        }
++                        req->negotiate_context_count++;
++                }
+         }
+ 
+         smb2_set_uint16(iov, 0, SMB2_NEGOTIATE_REQUEST_SIZE);
+@@ -335,16 +369,28 @@
+                               int offset, int count)
+ {
+         uint16_t type, len;
++        int posix = 0;
+ 
+         while (count--) {
+-                if (offset > (int)iov->len) {
++                if (offset < 0 || offset > (int)iov->len - 8) {
+                         smb2_set_error(smb2, "Bad len in negotiate context\n");
+                         return -1;
+                 }
+                 smb2_get_uint16(iov, offset, &type);
+                 smb2_get_uint16(iov, offset + 2, &len);
+ 
++                if (len > iov->len - offset - 8) {
++                        return -1;
++                }
+                 switch (type) {
++                case SMB2_POSIX_EXTENSIONS_AVAILABLE:
++                        if (posix || len != sizeof(posix_tag) ||
++                            memcmp(iov->buf + offset + 8, posix_tag, len)) {
++                                smb2_set_error(smb2, "Invalid POSIX negotiate context");
++                                return -1;
++                        }
++                        posix = 1;
++                        break;
+                 case SMB2_PREAUTH_INTEGRITY_CAP:
+                         break;
+                 case SMB2_ENCRYPTION_CAP:
+@@ -367,6 +413,11 @@
+                 offset += PAD_TO_64BIT(len + 8);
+         }
+ 
++        if (posix != (smb2_get_opaque(smb2) != NULL)) {
++                smb2_set_error(smb2, "POSIX negotiation mismatch");
++                return -1;
++        }
++        puts(posix ? "posix_negotiate=verified" : "posix_negotiate=absent");
+         return 0;
+ }
+ 
+@@ -458,7 +509,8 @@
+ 
+         if (rep->dialect_revision < SMB2_VERSION_0311 ||
+             !rep->negotiate_context_count) {
+-                return 0;
++                smb2_set_error(smb2, "Expected SMB 3.1.1 negotiate contexts");
++                return -1;
+         }
+ 
+         offset = rep->negotiate_context_offset - SMB2_HEADER_SIZE -

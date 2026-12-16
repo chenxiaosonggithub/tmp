@@ -12,6 +12,45 @@
 #include <smb2/libsmb2-raw.h>
 
 static uint8_t payload[1024];
+static int posix;
+
+/* SMB2_CREATE_TAG_POSIX followed by a little-endian Mode and padding. */
+#define POSIX_MODE 0670
+static uint8_t posix_create[40] = {
+	[4] = 16, [6] = 16, [10] = 32, [12] = 4,
+	[16] = 0x93, 0xad, 0x25, 0x50, 0x9c, 0xb4, 0x11, 0xe7,
+	0xb4, 0x23, 0x83, 0xde, 0x96, 0x8b, 0xcd, 0x7c,
+	[32] = POSIX_MODE & 0xff, POSIX_MODE >> 8,
+};
+
+static uint32_t read_le32(const uint8_t *p)
+{
+	return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24;
+}
+
+static void check_create(const struct smb2_create_reply *reply)
+{
+	const uint8_t *c = reply ? reply->create_context : NULL;
+	uint32_t len = reply ? reply->create_context_length : 0;
+
+	if (!reply || (!posix && len)) {
+		fprintf(stderr, "Missing CREATE reply or unexpected context\n");
+		exit(1);
+	}
+	if (!posix)
+		return;
+	/* ksmbd returns just this context, with nlink, tag, mode and SIDs. */
+	if (!c || len != 88 || memcmp(c, posix_create, 12) ||
+	    read_le32(c + 12) != 56 || memcmp(c + 16, posix_create + 16, 16)) {
+		fprintf(stderr, "Expected ksmbd POSIX CREATE context, length=%u\n", len);
+		exit(1);
+	}
+	if (read_le32(c + 32) != 1 || (read_le32(c + 40) & 07777) != POSIX_MODE) {
+		fprintf(stderr, "Unexpected POSIX nlink=%u mode=%#o\n",
+			read_le32(c + 32), read_le32(c + 40));
+		exit(1);
+	}
+}
 
 struct response {
 	const char *name;
@@ -29,7 +68,9 @@ static void check_reply(struct smb2_context *ctx, int status, void *data,
 			(unsigned int)status, r->done);
 		exit(1);
 	}
-	if (!strcmp(r->name, "WRITE")) {
+	if (!strcmp(r->name, "CREATE")) {
+		check_create(data);
+	} else if (!strcmp(r->name, "WRITE")) {
 		struct smb2_write_reply *reply = data;
 
 		if (!reply || reply->count != sizeof(payload)) {
@@ -46,7 +87,7 @@ static void fail(struct smb2_context *ctx, const char *what)
 	exit(1);
 }
 
-static void compound(struct smb2_context *ctx, const char *path, int first)
+static void compound(struct smb2_context *ctx, const char *path)
 {
 	struct smb2_create_request open = {
 		.impersonation_level = SMB2_IMPERSONATION_IMPERSONATION,
@@ -54,9 +95,11 @@ static void compound(struct smb2_context *ctx, const char *path, int first)
 		.file_attributes = SMB2_FILE_ATTRIBUTE_NORMAL,
 		.share_access = SMB2_FILE_SHARE_READ | SMB2_FILE_SHARE_WRITE |
 				SMB2_FILE_SHARE_DELETE,
-		.create_disposition = first ? SMB2_FILE_CREATE : SMB2_FILE_OPEN_IF,
+		.create_disposition = SMB2_FILE_OPEN,
 		.create_options = SMB2_FILE_NON_DIRECTORY_FILE | SMB2_FILE_SEQUENTIAL_ONLY,
 		.name = path,
+		.create_context = posix ? posix_create : NULL,
+		.create_context_length = posix ? sizeof(posix_create) : 0,
 	};
 	struct smb2_write_request write = {
 		.buf = payload, .length = sizeof(payload), .offset = 0,
@@ -108,23 +151,22 @@ int main(int argc, char **argv)
 {
 	struct smb2_context *ctx;
 	const char *password = getenv("PASSWD");
-	const char *path;
+	const char *path = "cw-libsmb2-a385001c1ee8.dat";
 	int runs, n;
 
-	if (argc != 3 || !password) {
-		fprintf(stderr, "Set PASSWD and run %s SERVER pilot|bench|trace\n", argv[0]);
+	if (argc != 4 || !password) {
+		fprintf(stderr, "Set PASSWD and run %s SERVER nounix|posix pilot|bench|trace|connect\n", argv[0]);
 		return 2;
 	}
-	if (!strcmp(argv[2], "bench")) {
-		path = "cw-4b0f5654ccce-bench.dat";
-		n = 120000;
+	if (!strcmp(argv[3], "connect")) {
+		n = runs = 0;
+	} else if (!strcmp(argv[3], "bench")) {
+		n = 180000;
 		runs = 10;
-	} else if (!strcmp(argv[2], "pilot")) {
-		path = "cw-4b0f5654ccce-pilot.dat";
+	} else if (!strcmp(argv[3], "pilot")) {
 		n = 2000;
 		runs = 0;
-	} else if (!strcmp(argv[2], "trace")) {
-		path = "cw-4b0f5654ccce-trace.dat";
+	} else if (!strcmp(argv[3], "trace")) {
 		n = 10;
 		runs = 0;
 	} else {
@@ -132,11 +174,18 @@ int main(int argc, char **argv)
 	}
 
 	setvbuf(stdout, NULL, _IOLBF, 0);
+	if (!strcmp(argv[2], "posix"))
+		posix = 1;
+	else if (strcmp(argv[2], "nounix"))
+		return 2;
+	printf("mode=%s\n", argv[2]);
 	memset(payload, 'W', sizeof(payload));
 	ctx = smb2_init_context();
 	if (!ctx)
 		return 1;
 	smb2_set_version(ctx, SMB2_VERSION_0311);
+	/* The local negotiation object uses this same switch. */
+	smb2_set_opaque(ctx, posix ? &posix : NULL);
 	/* libsmb2 6.2 does not expose SMB2_SEC_NTLMSSP in public headers. */
 	smb2_set_authentication(ctx, 1);
 	smb2_set_user(ctx, "root");
@@ -147,10 +196,17 @@ int main(int argc, char **argv)
 		fail(ctx, "expected SMB 3.1.1");
 	printf("dialect=%#x path=%s bytes=%zu\n", smb2_get_dialect(ctx), path,
 	       sizeof(payload));
-	/* Exclusive creation, outside the clock. Never replace an existing file. */
-	compound(ctx, path, 1);
+	if (!n) {
+		if (smb2_disconnect_share(ctx))
+			fail(ctx, "disconnect");
+		smb2_destroy_context(ctx);
+		puts("connect-only verified");
+		return 0;
+	}
+	/* The server prepared this same file for all four runs. */
+	compound(ctx, path);
 	if (!runs) {
-		int trace = !strcmp(argv[2], "trace");
+		int trace = !strcmp(argv[3], "trace");
 
 		if (trace) {
 			puts("READY: enable server trace, then press Enter");
@@ -158,7 +214,7 @@ int main(int argc, char **argv)
 				return 1;
 		}
 		for (int i = 0; i < n; i++)
-			compound(ctx, path, 0);
+			compound(ctx, path);
 		if (trace) {
 			puts("DONE: disable server trace, then press Enter");
 			if (getchar() != '\n')
@@ -169,7 +225,7 @@ int main(int argc, char **argv)
 			int64_t start = now_ns();
 
 			for (int i = 0; i < n; i++)
-				compound(ctx, path, 0);
+				compound(ctx, path);
 			int64_t elapsed = now_ns() - start;
 
 			printf("%s %d %d %" PRId64 "\n", j ? "sample" : "warmup",
@@ -179,7 +235,7 @@ int main(int argc, char **argv)
 	if (smb2_disconnect_share(ctx))
 		fail(ctx, "disconnect");
 	smb2_destroy_context(ctx);
-	printf("verified %d CREATE+WRITE(1024)+CLOSE including setup\n",
-	       1 + n * (runs ? runs + 1 : 1));
+	printf("verified %d CREATE+WRITE(1024)+CLOSE including setup posix_create=%s\n",
+	       1 + n * (runs ? runs + 1 : 1), posix ? "verified" : "absent");
 	return 0;
 }
