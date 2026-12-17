@@ -1,8 +1,8 @@
 # 01 · 文件系统属性查询
 
-**Subject** `smb/server: use small compound replies for short name queries` · [补丁索引](../README.md)
+**Subject** `smb/server: use small compound replies for short name queries` · [补丁索引](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/README.md)
 
-[复测步骤](methods.md) · [配置](case.conf) · [客户端](client.sh) · [服务端](server.sh) · [测试程序](query.c) · [汇总脚本](summarize.py) · [全部用例](../common/README.md)
+[复测步骤](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/short-name-reply/methods.md) · [配置](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/short-name-reply/case.conf) · [客户端](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/short-name-reply/client.sh) · [服务端](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/short-name-reply/server.sh) · [测试程序](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/short-name-reply/query.c) · [汇总脚本](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/short-name-reply/summarize.py) · [全部用例](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/common/README.md)
 
 每轮 N = 165,000 次。通过 CIFS_QUERY_INFO 发送文件系统类型 2、类 5、上限 64 的查询，校验 NTFS 及 20 字节结果。
 
@@ -28,7 +28,7 @@
 
 文件系统属性、卷信息、短文件名，测 FS_ATTRIBUTE。复合请求的主响应缓冲区从 **4,194,756 B 降至 1,468 B**，少申请 4,193,288 B（99.97%）。`smb2_query_info_rsp_bound()` 对短结果或不支持的类采用小响应。
 
-本例测文件系统属性。其他未知 SMB 命令仍可能触发大缓冲区回退。 [内存统计口径](../common/memory.md)
+本例测文件系统属性。其他未知 SMB 命令仍可能触发大缓冲区回退。 [内存统计口径](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/common/memory.md)
 
 ## 测试范围
 

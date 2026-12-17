@@ -1,18 +1,16 @@
 # CIFS 短 SET_INFO 请求
 
-**Subject** `cifs: use small request buffers for short SMB2 SET_INFO` · [补丁索引](../README.md)
+**Subject** `cifs: use small request buffers for short SMB2 SET_INFO` · [补丁索引](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/README.md)
 
-[复测步骤](methods.md) · [配置](case.conf) · [准备脚本](prepare.sh) · [客户端](client.sh) · [服务端](server.sh) · [测试程序](info.c) · [汇总脚本](summarize.py) · [全部用例](../../optimization/common/README.md)
+[复测步骤](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/set-info/methods.md) · [配置](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/set-info/case.conf) · [准备脚本](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/set-info/prepare.sh) · [客户端](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/set-info/client.sh) · [服务端](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/set-info/server.sh) · [测试程序](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/set-info/info.c) · [汇总脚本](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/set-info/summarize.py) · [全部用例](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/common/README.md)
 
 在同一读写句柄上调用 `ftruncate`，文件大小在 6 和 5 字节之间交替，结束后校验内容仍为 `hello`。每次操作只允许一条 SET_INFO，其他命令、失败和重连增量均须为 0。
 
-[只检查脚本](methods.md#只检查脚本) · [历史结果](#历史结果) · [短检查日志](results/smoke/smoke-client.log)
+[只检查脚本](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/set-info/methods.md#只检查脚本) · [历史结果](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/set-info/README.md#历史结果)
 
 ## 历史结果
 
 SET_INFO 总耗时在 POSIX 下减少 3.30%，非 POSIX 下减少 4.38%。两种挂载都出现了目标版更慢的轮次。以下沿用原始测量结果，未重新计时。每轮 180,000 次操作，耗时单位为秒，节省时间为父提交减去目标版，负值表示耗时增加。
-
-[汇总](results/history/summary.tsv) · [每对差值](results/history/pairs.tsv) · [全部 36 轮含预热](results/history/samples.tsv) · [执行顺序](results/history/order-set.log) · [复算记录](results/history/verification.log)
 
 ### 同次开机交替加载 CIFS 模块
 
@@ -41,8 +39,6 @@ SET_INFO 总耗时在 POSIX 下减少 3.30%，非 POSIX 下减少 4.38%。两种
 | SET_INFO | POSIX | 16.280 | 13.487 | 16.852 | 13.927 | +2.926 | +17.36% |
 | SET_INFO | 非 POSIX | 16.039 | 18.973 | 14.999 | 18.440 | −3.441 | −22.94% |
 
-[目标版构建](results/history/set-build.log) · [父提交构建](results/history/query-build.log) · [目标版计时](results/history/set-set-boot.log) · [父提交计时](results/history/query-set-boot.log) · [交替测试前](results/history/base-set-prepair.log) · [交替测试后](results/history/base-set-postpair.log)
-
 ### 复算历史日志
 
-在本目录运行 `python3 -B summarize.py --history`。日志保持当时的文件名和标签，`set` 表示目标版，`query` 表示父提交。原交替测试运行在第三次开机的 `base` 内核上，保留该次[构建记录](results/history/base-build.log)用于核验启动环境。首次开机缺少计时前的服务端快照，按原记录用[追加的短检查](results/history/set-set-postcontrol.log)核对总计数。每轮命令和缓冲池计数见逐轮表，环境及异常记录见[共同说明](../../optimization/common/info-history.md#单一变量和计数核验)。
+如有原始日志，可在本目录运行 `python3 -B summarize.py --history` 复算。日志保持当时的文件名和标签，`set` 表示目标版，`query` 表示父提交。原交替测试运行在第三次开机的 `base` 内核上。首次开机缺少计时前的服务端快照，按原记录用追加的短检查核对总计数。复算生成的逐轮表列出每轮命令和缓冲池计数。环境及异常记录见[共同说明](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/common/info-history.md#单一变量和计数核验)。

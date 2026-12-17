@@ -1,8 +1,8 @@
 # 09 · 快照枚举
 
-**Subject** `ksmbd: use small replies for snapshot and reparse point queries` · [补丁索引](../README.md)
+**Subject** `ksmbd: use small replies for snapshot and reparse point queries` · [补丁索引](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/README.md)
 
-[复测步骤](methods.md) · [配置](case.conf) · [客户端](client.sh) · [服务端](server.sh) · [测试程序](query.c) · [汇总脚本](summarize.py) · [全部用例](../../optimization/common/README.md)
+[复测步骤](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/snapshot-reparse-reply/methods.md) · [配置](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/snapshot-reparse-reply/case.conf) · [客户端](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/snapshot-reparse-reply/client.sh) · [服务端](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/snapshot-reparse-reply/server.sh) · [测试程序](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/snapshot-reparse-reply/query.c) · [汇总脚本](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/snapshot-reparse-reply/summarize.py) · [全部用例](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/common/README.md)
 
 每轮 N = 175,000 次。FSCTL_SRV_ENUM_SNAPS 返回 16 字节的空快照列表。
 
@@ -28,7 +28,7 @@
 
 快照或重解析点，测枚举快照。复合请求的主响应缓冲区从 **16,516 B 降至 1,468 B**，少申请 15,048 B（91.11%）。客户端实际传入 `MaxOutputResponse = 16,384 - 880 - 124 = 15,380`。父提交为 `1,020 + ALIGN(112 + 15,380, 8) = 16,516`，新版的固定结果放得进小响应。
 
-见 `fs/smb/client/smb2ops.c:1721`。用户态输出容量和线上 IOCTL 上限不同。 [内存统计口径](../../optimization/common/memory.md)
+见 `fs/smb/client/smb2ops.c:1721`。用户态输出容量和线上 IOCTL 上限不同。 [内存统计口径](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/common/memory.md)
 
 ## 测试范围
 

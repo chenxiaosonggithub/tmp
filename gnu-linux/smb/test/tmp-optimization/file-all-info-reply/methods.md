@@ -8,23 +8,23 @@
 
 为避免覆盖现有日志，在构建机上按下方命令复制脚本、创建新的工作目录。三个终端均将 `work` 设为新目录的绝对路径。本次工作目录通过 NFS 共享，与被测的 CIFS 挂载分开。需要 Bash、GCC、cifs-utils、util-linux、hyperfine、jq、awk、Python 3.10 以上版本及内核 tracefs 的函数跟踪和 kmem 事件。
 
-从三个本地交互终端分别执行 `bash ~/ssh-from-ai.sh 1`、`bash ~/ssh-from-ai.sh 2`、`bash ~/ssh-from-ai.sh 3`。对应 ai-build、smb client、smb server。先检查会话空闲，用以下命令确定当前环境。
+分别为构建机、smb client 和 smb server 打开终端，确认各终端空闲并核对身份。
 
 ```bash
 printf '%s@%s\n' "$(id -un)" "$(hostname)"
 ```
 
-在 ai-build 的 `chenxiaosong@workspace-fedora` 上，先记录原分支和 HEAD。工作树或暂存区有已跟踪改动、切换提交失败时停止，保留改动。
+在构建终端按[路径变量](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/common/methods.md#路径变量)说明设置 `KERNEL_SRC` 和 `SMB_TEST_DIR`。工作树或暂存区有已跟踪改动、切换提交失败时停止，保留改动。
 
 在包含该补丁的内核分支上执行以下命令，按完整 Subject 定位目标提交并解析父提交。`sed` 只更新工作目录中 `summarize.py` 副本的校验值，保留原脚本以便复算历史数据。
 
 ```bash
-src=/home/chenxiaosong/code/tmp/gnu-linux/smb/test/tmp-optimization/file-all-info-reply
+src="$SMB_TEST_DIR/tmp-optimization/file-all-info-reply" &&
 work=$(mktemp -d "$src/../file-all-run.XXXXXX") &&
 mkdir "$work/results" &&
 cp "$src"/*.sh "$src"/*.py "$src"/query.c "$work/" &&
 echo "work=$work" &&
-cd /home/chenxiaosong/code/kernel-for-ai &&
+cd "$KERNEL_SRC" &&
 orig_branch=$(git symbolic-ref --short HEAD) &&
 orig_head=$(git rev-parse HEAD) &&
 subject='ksmbd: use a small buffer for standalone FILE_ALL_INFORMATION' &&
@@ -41,11 +41,16 @@ echo "$pair" &&
 v=target
 ```
 
-两个版本分别执行下列命令。核对 `olddefconfig`、`bzImage`、`modules`、`modules_install` 均成功，检查全部输出中的 `fail` 和 make 错误。底层构建脚本可能掩盖失败状态。失败时不得继续启动。只在构建成功后复制已安装的模块，为同次开机交替测试保留两版产物。
+两版使用相同的内核配置和工具链，分别保存构建摘要。构建成功后保留两版的 ksmbd 模块，供同次开机交替测试使用。
 
 ```bash
 build_log=$(mktemp)
-bash ../x86_64-build.sh all > "$build_log" 2>&1
+(
+    export LC_ALL=C LLVM=1
+    make O=x86_64-build olddefconfig &&
+    make O=x86_64-build -j"$(nproc)" bzImage modules &&
+    make O=x86_64-build INSTALL_MOD_PATH="$PWD/x86_64-build/mod" modules_install
+) > "$build_log" 2>&1
 rc=$?
 {
     git rev-parse HEAD
@@ -64,13 +69,13 @@ rc=$?
     rm -- "$note"
 } | tee "$work/results/$v-build.log"
 
-# 仅在上面四个阶段均成功后执行
+# 仅在构建成功后执行
 cp x86_64-build/mod/lib/modules/*/kernel/fs/smb/server/ksmbd.ko "$pair/$v.ko"
 ```
 
 ## 2. 启动两台 Fedora 虚拟机
 
-构建通过后，在两个 QEMU 终端的 `root@workspace-fedora` 分别启动。若有旧虚拟机，先确认是空闲的 `root@gnu`，用 `poweroff` 关机并确认已返回 Docker。其他机器复测时可用 `lscpu -e=CPU,CORE,SOCKET,NODE` 选两组不重叠的物理核心，两个版本必须固定。这里的 `taskset` 限定整台虚拟机的调度范围。
+构建通过后，将内核和模块部署到两台虚拟机。若旧虚拟机仍在运行，先确认当前终端位于空闲的测试虚拟机内，再执行 `poweroff`。退出后核对宿主机身份。其他机器复测时可用 `lscpu -e=CPU,CORE,SOCKET,NODE` 选两组不重叠的物理核心，两个版本必须固定。这里的 `taskset` 限定整台虚拟机的调度范围。
 
 在各自的终端中，将 `SMB_CLIENT_VM_DIR` 和 `SMB_SERVER_VM_DIR` 分别设为 smb client 和 smb server 的虚拟机启动目录。每个终端只执行对应的命令。
 
@@ -82,22 +87,21 @@ cd "$SMB_CLIENT_VM_DIR" && taskset -c 16-19 bash start.sh
 cd "$SMB_SERVER_VM_DIR" && taskset -c 20-23 bash start.sh
 ```
 
-登录后确认两端为 `root@gnu`，核对内核版本、时钟源与内核 notes。待 `ens2` 获得地址后再访问家目录。家目录尚未挂载时补挂。
+登录后确认已在两台虚拟机内以 root 身份操作，核对内核版本、时钟源与内核 notes。待 `ens2` 获得地址后，确认两端均已挂载工作目录所在的 NFS 共享。
 
 ```bash
 v=target  # 第二次启动改成 parent
 set -o pipefail
-# 两台虚拟机均输入构建机打印的 work 绝对路径
+# 输入当前虚拟机中工作目录的绝对路径
 read -r -p 'work=' work
 uname -r
 ip -br -4 addr show dev ens2
 sha256sum /sys/kernel/notes
 cat /sys/devices/system/clocksource/clocksource0/current_clocksource
-findmnt -rn -M /home/chenxiaosong || mount -t nfs -o retry=0 172.21.20.210:/ /home/chenxiaosong
 cd "$work"
 ```
 
-在 smb server 用 `lsblk -f` 确认以下 UUID 对应空闲的 ext4 测试卷。检查 ksmbd 尚未启动且 `/usr/local/etc/ksmbd/ksmbd.conf` 的 `[test]` 指向 `/tmp/s_test`。该机 `~/ksmbd-svr-setup.sh` 会格式化两块磁盘并改变系统设置。这里直接挂载同一个已有卷，保留文件、inode 和原配置。
+在 smb server 用 `lsblk -f` 确认以下 UUID 对应空闲的 ext4 测试卷。检查 ksmbd 尚未启动且 `/usr/local/etc/ksmbd/ksmbd.conf` 的 `[test]` 指向 `/tmp/s_test`。直接挂载同一个已有测试卷，不要格式化，保留文件、inode 和原配置。
 
 ```bash
 uuid=159fd87e-6ac3-4d44-b803-3345f43a6f15
@@ -112,7 +116,7 @@ bash server.sh reuse | tee "results/$v-verify.log" &&
 cat /proc/fs/ksmbd/server > "results/$v-ctrl.before"
 ```
 
-[server.sh](server.sh) 在共享根目录创建 4 个随机命名的文件，长度分别为 64、134、135、200 字节。文件名记录在工作目录中的 `names`，每个文件内容均为 `hello`。核对 ksmbd 实际加载的 Build ID 与该次构建相符，客户端连接数为 0。第二次启动继续用同一份 `names` 和原文件。
+[server.sh](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/file-all-info-reply/server.sh) 在共享根目录创建 4 个随机命名的文件，长度分别为 64、134、135、200 字节。文件名记录在工作目录中的 `names`，每个文件内容均为 `hello`。核对 ksmbd 实际加载的 Build ID 与该次构建相符，客户端连接数为 0。第二次启动继续用同一份 `names` 和原文件。
 
 ## 3. 核对查询并计时
 
@@ -140,9 +144,9 @@ mountpoint /mnt
 cat /proc/fs/ksmbd/server > "results/$v.after"
 ```
 
-[client.sh](client.sh) 挂载 `//192.168.53.107/test`，选项为 `username=root,vers=3.1.1,nounix,actimeo=3600,nohandlecache,closetimeo=0`。验证实际挂载源和选项，卸载后仅将 `nounix` 换成 `posix` 重复。两版均在开机约 79 秒做对照，约 90 秒后开始预热。对照阶段每种挂载每个计时文件各查询 1 次，不计时。它用于核对挂载、文件打开和卸载产生的额外请求。
+[client.sh](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/file-all-info-reply/client.sh) 挂载 `//192.168.53.107/test`，选项为 `username=root,vers=3.1.1,nounix,actimeo=3600,nohandlecache,closetimeo=0`。验证实际挂载源和选项，卸载后仅将 `nounix` 换成 `posix` 重复。两版均在开机约 79 秒做对照，约 90 秒后开始预热。对照阶段每种挂载每个计时文件各查询 1 次，不计时。它用于核对挂载、文件打开和卸载产生的额外请求。
 
-计时阶段，脚本在本地临时目录编译 [query.c](query.c)。在服务端共享根下预先只读打开指定文件，通过文件描述符 9 传给子进程。对每个计时组合，文件只打开一次，依次执行第 0 至第 3 轮。第 0 轮只预热。每轮的实际计时命令如下。
+计时阶段，脚本在本地临时目录编译 [query.c](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/file-all-info-reply/query.c)。在服务端共享根下预先只读打开指定文件，通过文件描述符 9 传给子进程。对每个计时组合，文件只打开一次，依次执行第 0 至第 3 轮。第 0 轮只预热。每轮的实际计时命令如下。
 
 ```bash
 env -u PASSWD taskset -c 1 hyperfine --shell=none --runs 1 --style none \
@@ -160,7 +164,7 @@ env -u PASSWD taskset -c 1 hyperfine --shell=none --runs 1 --style none \
 bash client.sh "$server" trace 2>&1 | tee "results/$v-trace-client.log"
 ```
 
-1. 看到 `READY nounix` 后，在 smb server 启动 [trace-server.sh](trace-server.sh)。
+1. 看到 `READY nounix` 后，在 smb server 启动 [trace-server.sh](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/file-all-info-reply/trace-server.sh)。
 2. 看到 `TRACING` 后，在 smb client 按一次回车。客户端依次对 64、134、135、200 字节文件名各做 10 次查询。
 3. 等 `DONE nounix`，在 smb server 按回车停止跟踪。脚本退出并删除独立 tracefs 实例后，再在 smb client 按回车关闭文件并卸载。
 4. 看到 `READY posix` 后，将下方 `mode` 改为 `posix`，重复前述操作。确认 `complete trace` 和 `/mnt` 已卸载。
@@ -185,21 +189,21 @@ umount /tmp/s_test &&
 rmdir /tmp/s_test
 ```
 
-两端检查 `dmesg` 中的异常，离开工作目录，确认身份为 `root@gnu` 后分别 `poweroff`。回到 Docker 后再次核实是 `root@workspace-fedora`。在原 ai-build 终端切到父提交。
+两端检查 `dmesg` 中的异常，离开工作目录，确认当前终端位于测试虚拟机内，再分别执行 `poweroff`。退出后核对宿主机身份。在原构建终端切到父提交。
 
 ```bash
 git diff --quiet && git diff --cached --quiet &&
 git checkout --detach "$parent" && v=parent
 ```
 
-再次执行第 1 节两版通用的构建、日志和模块复制命令，保留同一个 `pair` 目录。核实 `.config`、`bzImage`、`cifs.ko` 和内核 notes 摘要一致。两台虚拟机均重新启动并设 `v=parent`。重复第 2～4 节，复用原文件，仍按原顺序完成对照、计时、跟踪。在原 ai-build 终端用子 shell 进入结果目录复算。
+再次执行第 1 节两版通用的构建、日志和模块复制命令，保留同一个 `pair` 目录。核实 `.config`、`bzImage`、`cifs.ko` 和内核 notes 摘要一致。两台虚拟机均重新启动并设 `v=parent`。重复第 2～4 节，复用原文件，仍按原顺序完成对照、计时、跟踪。在原构建终端用子 shell 进入结果目录复算。
 
 ```bash
 set -o pipefail
 (cd "$work/results" && python3 -B ../summarize.py | tee verification.log)
 ```
 
-[summarize.py](summarize.py) 检查两版提交、构建及模块身份、两台虚拟机的启动 ID、时钟源、文件和卷、挂载选项、工具与程序摘要、请求计数、跟踪顺序和时间门槛。生成 `samples.tsv`、`summary.tsv`、`hyperfine.json` 和 `allocations.tsv`。表内节省时间等于父提交耗时减目标版耗时，降幅为节省时间除以父提交耗时再乘 100%。负值表示变慢。
+[summarize.py](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/file-all-info-reply/summarize.py) 检查两版提交、构建及模块身份、两台虚拟机的启动 ID、时钟源、文件和卷、挂载选项、工具与程序摘要、请求计数、跟踪顺序和时间门槛。生成 `samples.tsv`、`summary.tsv`、`hyperfine.json` 和 `allocations.tsv`。表内节省时间等于父提交耗时减目标版耗时，降幅为节省时间除以父提交耗时再乘 100%。负值表示变慢。
 
 ## 6. 同次开机，只更换服务端模块
 
@@ -220,7 +224,7 @@ bash paired.sh client "$i" "$server"
 bash paired.sh finish "$i"
 ```
 
-[paired.sh](paired.sh) 每次都检查空闲状态、停止服务、卸载模块、从两次构建的副本中加载指定版本、启动服务并核验模块哈希及实际 Build ID。连续两次相同版本也完整重载。每次按主测试顺序执行四组，每组一轮，使用 `client.sh` 的 `bench single` 选项。只改变循环轮数，程序和查询次数保持不变。
+[paired.sh](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/file-all-info-reply/paired.sh) 每次都检查空闲状态、停止服务、卸载模块、从两次构建的副本中加载指定版本、启动服务并核验模块哈希及实际 Build ID。连续两次相同版本也完整重载。每次按主测试顺序执行四组，每组一轮，使用 `client.sh` 的 `bench single` 选项。只改变循环轮数，程序和查询次数保持不变。
 
 | 编号 | 先执行 | 后执行 | 用途 |
 | --- | --- | --- | --- |
@@ -230,7 +234,7 @@ bash paired.sh finish "$i"
 | 6、7 | 父提交 | 目标版 | 第 3 对 |
 | 8、9 | 目标版 | 父提交 | 第 4 对 |
 
-在 ai-build 执行以下命令复算配对结果。主测试和交替测试分别统计。`paired-summary.tsv` 的 `saved_s` 是父提交、目标版各自统计量之差。`paired_saved_s` 和 `paired_saved_pct` 是先算每一对的秒数差和降幅，再分别求中位数或均值。对内差值用 [pairs.tsv](results/pairs.tsv) 逐一核查。对数少，判断方向时同时看几对变快、几对变慢。
+在构建终端执行以下命令复算配对结果。主测试和交替测试分别统计。`paired-summary.tsv` 的 `saved_s` 是父提交、目标版各自统计量之差。`paired_saved_s` 和 `paired_saved_pct` 是先算每一对的秒数差和降幅，再分别求中位数或均值。对内差值用 `pairs.tsv` 逐一核查。对数少，判断方向时同时看几对变快、几对变慢。
 
 ```bash
 (cd "$work/results" && python3 -B ../paired.py | tee paired-verification.log)
@@ -240,7 +244,7 @@ bash paired.sh finish "$i"
 
 1. 在 smb client 执行 `unset PASSWD`，确认 `/mnt` 已卸载。
 2. 在 smb server 上等待服务空闲，执行 `bash server.sh cleanup | tee results/cleanup.log`。该命令检查测试文件和内容后只删除本次 4 个文件和 `names`。按第 5 节停服务、卸载测试卷。两端核实身份后关机。
-3. 在原 ai-build 终端完成对比后删除两个临时副本，切回原分支并核对原 HEAD。
+3. 在原构建终端完成对比后删除两个临时副本，切回原分支并核对原 HEAD。
 
 ```bash
 rm -- "$pair/parent.ko" "$pair/target.ko" && rmdir "$pair"
@@ -249,4 +253,4 @@ test "$(git branch --show-current)" = "$orig_branch" &&
 test "$(git rev-parse HEAD)" = "$orig_head"
 ```
 
-切回分支只恢复源码。构建目录仍对应最后编译的父提交。确认三个终端各自回到空闲的 Docker shell 后用 `tmux det` 分离。
+切回分支只恢复源码。构建目录仍对应最后编译的父提交。

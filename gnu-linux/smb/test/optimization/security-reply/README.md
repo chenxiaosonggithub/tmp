@@ -1,6 +1,6 @@
 # ksmbd 读取 SMB3 ACL 的耗时对比
 
-**Subject** `smb/server: use a small reply buffer for standalone security queries` · [补丁索引](../README.md)
+**Subject** `smb/server: use a small reply buffer for standalone security queries` · [补丁索引](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/README.md)
 
 Fedora QEMU · SMB 3.1.1 · 目标提交对比父提交
 
@@ -42,13 +42,12 @@ Fedora QEMU · SMB 3.1.1 · 目标提交对比父提交
 ## 工作量与构建核验
 
 - 两种挂载方式和两个版本的 ACL 字节数与 SHA-256 一致。试跑时每个文件参数触发两次查询。每组预热 1 次、正式计时 5 次，对应 786,432 次 ACL 查询。包括额外查询在内，四次启动中 small 的 QueryInfos 增量均为 786,444，Creates 和 Closes 各 12 次。large 的 QueryInfos 增量均为 786,445，Creates 和 Closes 各 13 次。这三类请求均无失败，客户端无重连。服务端全局 error 计数在每次试跑后均为 2，正式计时期间没有增加。
-- 构建通过 `bash ~/ssh-from-ai.sh 1` 连接远程 `ai-build` 会话，使用 `chenxiaosong@workspace-fedora` 的 `/home/chenxiaosong/code/kernel-for-ai`。本地 `~/code` 指向 `virtio/code/`，用于访问同一工作树和整理结果。见 [POSIX 两轮编译命令](build-commands.txt) 和 [远程编译环境](build-environment.txt)。
 - 四次编译使用相同配置、相同内核镜像和相同 CIFS 模块。ksmbd 按模块构建，已逐次核对加载的模块 Build ID，按目标提交、父提交的顺序分别为 `7678589f79c3a7f97760f5e3954d335fef61e324` 和 `0571aa7a733e4650dd24a99e58535a6eca04dce2`。
 - 部分虚拟机启动时出现 clocksource watchdog 远端 CPU 读取超时提示，计时前后时钟源均为 kvm-clock。关机时 QEMU 报告 qemu-ifdown 返回 256，新启动后均确认网络和挂载正常。客户端挂载 POSIX 时提示该扩展为实验性功能。
 
 ## 测试环境和方法
 
-- 在同一工作树上，以 `bash ../x86_64-build.sh all` 分别构建优化提交和父提交。两种模式均先测优化提交再测父提交，每次都重新启动两台 Fedora QEMU 虚拟机。
+- 在同一工作树上分别构建优化提交和父提交。两种模式均先测优化提交再测父提交，每次都重新启动两台 Fedora QEMU 虚拟机。
 - smb client 的地址为 `192.168.53.108`，smb server 在 `192.168.53.107` 上运行 ksmbd。两端使用 4 个 vCPU、`kvm-clock` 和内核 `7.4.0-rc6+`。服务端沿用同一份配置，`test` 共享指向 ext4 上的 `/tmp/s_test`。客户端使用 `vers=3.1.1,nohandlecache,username=root`，另加 `nounix` 或 `posix`，实际挂载的缓存模式均为 `cache=strict`。
 - `findmnt` 输出的独立字段 `posix` 对应当前共享的 `tcon->posix_extensions`。核对时按完整选项匹配，排除 `mapposix` 和 `posixpaths`。两次 POSIX 挂载还记录了 `Dialect 0x311 posix`。
 - 两个空文件均采用基本权限 0644。`large` 额外添加 17 个用户 ACL，UID 30001 至 30017，权限均为 `---`。分别对返回的安全描述符校验长度和 SHA-256。
@@ -59,19 +58,18 @@ Fedora QEMU · SMB 3.1.1 · 目标提交对比父提交
 
 `bench.sh` 是整理后的统一入口，和 `server.sh`、`pilot.sh`、`client.sh`、`compare.sh` 放在同一目录。以下命令均从这个目录执行。服务端依赖 acl，客户端依赖 cifs-utils、attr、hyperfine 和 jq。使用专用测试共享，客户端的 `/mnt` 必须空闲。输出根目录应是可跨重启保留的本地或共享路径，不能位于本次 CIFS 挂载内。
 
-在每个待测版本启动后，在服务端启动 ksmbd 并准备文件。
+每个待测版本启动后，在 smb server 确认 `test` 共享指向 `/tmp/s_test`，启动 ksmbd 后准备文件。
 
 ```bash
 # smb server
-bash ~/ksmbd-svr-setup.sh
 bash bench.sh server
 ```
 
-在客户端根据本轮的挂载方式及实际启动的版本选择参数。在执行挂载时按提示输入密码，脚本会做试跑、正式计时、导出数据和卸载。
+在 smb client 上，按提示输入结果目录的绝对路径，四轮使用同一目录。根据本轮的挂载方式及实际启动的版本选择参数。在执行挂载时按提示输入密码，脚本会做试跑、正式计时、导出数据和卸载。
 
 ```bash
 # smb client
-results=/tmp/9p/acl-results-new
+read -r -p 'results=' results
 mode=posix       # nounix 或 posix
 version=target   # target 或 parent
 bash bench.sh client "$mode" "$version" "$results" 192.168.53.107
@@ -92,4 +90,4 @@ jq '.[] | {mount,command,median,mean}' "$results/summary.json"
 - `summary.json` 保存未舍入的汇总值和原始样本。`summary.csv` 方便导入表格。`counts.txt` 保存预热加五次正式测量的客户端计数增量。
 - 可在本次归档根目录运行 `bash verify.sh`，检查构建和启动记录、ACL 一致性、挂载选项、退出状态及统计结果。此脚本用于验证随包附带的原始记录，重新测得的数据直接使用 `bash bench.sh compare` 汇总。
 
-测试结束后已卸载共享并清理测试文件。原分支 `for-ai` 和 HEAD 已恢复，构建产物及两台 VM 中加载的模块仍对应最后一次构建的父提交。
+测试结束后已卸载共享并清理测试文件。原分支和 HEAD 已恢复，构建产物及两台 VM 中加载的模块仍对应最后一次构建的父提交。

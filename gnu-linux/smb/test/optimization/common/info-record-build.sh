@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-only
-# Run from kernel-for-ai after the build returns.
+# Run from the kernel source root after the build returns.
 set -euo pipefail
 export LC_ALL=C
 tag=${1:?usage: record-build.sh smoke | target|parent LOG RC}

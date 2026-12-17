@@ -1,8 +1,8 @@
 # 13 · 命名流 READ
 
-**Subject** `ksmbd: reuse the stream xattr buffer for READ replies` · [补丁索引](../README.md)
+**Subject** `ksmbd: reuse the stream xattr buffer for READ replies` · [补丁索引](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/README.md)
 
-[复测步骤](methods.md) · [配置](case.conf) · [客户端](client.sh) · [服务端](server.sh) · [测试程序](vfs.c) · [汇总脚本](summarize.py) · [全部用例](../../optimization/common/README.md)
+[复测步骤](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/stream-read/methods.md) · [配置](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/stream-read/case.conf) · [客户端](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/stream-read/client.sh) · [服务端](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/stream-read/server.sh) · [测试程序](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/stream-read/vfs.c) · [汇总脚本](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/stream-read/summarize.py) · [全部用例](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/common/README.md)
 
 每轮 N = 115,000 次。每次从偏移 0 直接请求 4 MiB。命名流只有 1,024 个 S。检查每次短读、N 次 READ 和累计字节数。
 
@@ -28,8 +28,8 @@
 
 读 1 KiB 命名流，请求 4 MiB，额外 READ 缓冲。本例指定的单块缓冲区从 **4,194,304 B 降至 0 B**，少申请 4,194,304 B（100.00%）。`fs/smb/server/smb2pdu.c:10568` 和 `vfs.c:266`，命名流不再按请求长度另申请 READ 缓冲，复用读出的扩展属性值，按实际返回长度做 8 B 对齐的 `krealloc`。
 
-历史客户端跟踪确认每次请求 4 MiB。两版均有 1,025 B 的 xattr 申请，目标版省去额外的 4 MiB。普通文件 READ 不受影响。 [内存统计口径](../../optimization/common/memory.md)
+历史客户端跟踪确认每次请求 4 MiB。两版均有 1,025 B 的 xattr 申请，目标版省去额外的 4 MiB。普通文件 READ 不受影响。 [内存统计口径](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/common/memory.md)
 
 ## 测试范围
 
-使用 `test3` 共享并启用 `streams_xattr`，增加 `nomapposix,noserverino,cache=none,rsize=4194304`。两版使用相同的[命名流测试模块](stream-client.diff)。POSIX 挂载仍正常协商，仅在该测试路径上采用 Windows 风格打开和路径查询并省略 POSIX CREATE 上下文，避免把冒号当作普通文件名的一部分。结果只适用于命名流。
+使用 `test3` 共享并启用 `streams_xattr`，增加 `nomapposix,noserverino,cache=none,rsize=4194304`。两版使用相同的[命名流测试模块](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/stream-read/stream-client.diff)。POSIX 挂载仍正常协商，仅在该测试路径上采用 Windows 风格打开和路径查询并省略 POSIX CREATE 上下文，避免把冒号当作普通文件名的一部分。结果只适用于命名流。

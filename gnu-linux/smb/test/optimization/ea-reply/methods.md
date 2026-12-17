@@ -6,16 +6,16 @@
 
 ## 1. 编译并启动
 
-在构建终端使用包含该补丁的内核分支。以下命令记录原分支和 HEAD，按 Subject 查找目标提交并解析父提交。`sed` 只更新 `verify.sh` 副本中的预期版本。
+在构建终端按[路径变量](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/common/methods.md#路径变量)说明设置 `KERNEL_SRC` 和 `SMB_TEST_DIR`，确认当前内核分支包含该补丁。以下命令记录原分支和 HEAD，按 Subject 查找目标提交并解析父提交。`sed` 只更新 `verify.sh` 副本中的预期版本。
 
 ```bash
-src=/home/chenxiaosong/code/tmp/gnu-linux/smb/test/optimization/ea-reply
+src="$SMB_TEST_DIR/optimization/ea-reply" &&
 work=$(mktemp -d "$src/../ea-run.XXXXXX") &&
 out="$work/results" &&
 mkdir "$out" &&
 cp "$src"/*.sh "$work/" &&
 echo "work=$work" &&
-cd /home/chenxiaosong/code/kernel-for-ai &&
+cd "$KERNEL_SRC" &&
 orig_branch=$(git symbolic-ref --short HEAD) &&
 orig_head=$(git rev-parse HEAD) &&
 subject='smb/server: bound extended attribute replies by OutputBufferLength' &&
@@ -24,15 +24,20 @@ test -n "$target" && test "$(git show -s --format=%s "$target")" = "$subject" &&
 parent=$(git rev-parse --verify "$target^1") &&
 git diff --quiet && git diff --cached --quiet &&
 sed -i "s/^expected=.*/expected=($target $parent)/" "$work/verify.sh" &&
-git checkout --detach "$target"
+git checkout --detach "$target" &&
+v=target
 ```
 
-两版都执行下列构建和检查。先设 `v=target`，切换父提交后改为 `v=parent`。检查 olddefconfig、bzImage、modules、modules_install 的输出，任何阶段失败都停止测试。构建脚本的最后一条命令可能掩盖前面的失败。
+两版使用相同的内核配置和工具链。先设 `v=target`，切换父提交后改为 `v=parent`。构建失败时停止测试。
 
 ```bash
-v=target
 log=$(mktemp)
-bash ../x86_64-build.sh all > "$log" 2>&1
+(
+    export LC_ALL=C LLVM=1
+    make O=x86_64-build olddefconfig &&
+    make O=x86_64-build -j"$(nproc)" bzImage modules &&
+    make O=x86_64-build INSTALL_MOD_PATH="$PWD/x86_64-build/mod" modules_install
+) > "$log" 2>&1
 rc=$?
 {
     git rev-parse HEAD
@@ -51,7 +56,7 @@ rc=$?
 } | tee "$out/$v-build.log"
 ```
 
-每次编译通过后重新启动两台虚拟机。分别进入 smb client 和 smb server 的虚拟机启动目录，运行 `bash start.sh`。用构建时提取的 vmlinux .notes 摘要核对两台机器的 `/sys/kernel/notes`。确认登录的系统、`uname -r`、启动 ID 和地址，检查运行时模块 Build ID 与本次构建一致。两版内核版本字符串相同，单看 `uname -r` 无法区分。
+每次编译通过后，将内核和模块部署到两台虚拟机。分别进入 smb client 和 smb server 的虚拟机启动目录，运行 `bash start.sh`。用构建时提取的 vmlinux .notes 摘要核对两台机器的 `/sys/kernel/notes`。确认登录的系统、`uname -r`、启动 ID 和地址，检查运行时模块 Build ID 与本次构建一致。两版内核版本字符串相同，单看 `uname -r` 无法区分。
 
 ## 2. 固定服务端和数据
 
@@ -66,7 +71,7 @@ systemctl is-active ksmbd
 ip -4 -br addr show dev ens2
 ```
 
-用 [server.sh](server.sh) 只创建一次测试树。首次准备数据时运行 `bash server.sh create`。它把随机目录名写入工作目录的 `name`，在被测共享下创建两棵树。每棵树包括一个目录和 1,999 个空文件。`plain` 下无用户扩展属性，`attr` 下每个对象均有且仅有 `user.bench="abc"`。本次在预检阶段完成创建，正式测试前重新启动了两台虚拟机。
+用 [server.sh](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/ea-reply/server.sh) 只创建一次测试树。首次准备数据时运行 `bash server.sh create`。它把随机目录名写入工作目录的 `name`，在被测共享下创建两棵树。每棵树包括一个目录和 1,999 个空文件。`plain` 下无用户扩展属性，`attr` 下每个对象均有且仅有 `user.bench="abc"`。本次在预检阶段完成创建，正式测试前重新启动了两台虚拟机。
 
 正式测试时两版都执行如下命令。脚本检查卷、文件数、大小和属性，打印文件相对路径与 inode 号组成的清单摘要。父提交不再创建或写入文件。确认无其他客户端和请求后再开始。
 
@@ -91,7 +96,7 @@ tail -3 "results/$v-bench.log"
 mountpoint /mnt
 ```
 
-[client.sh](client.sh) 先挂载 `nounix`，卸载后再挂载 `posix`。每次都检查 `findmnt` 的来源、类型与实际选项。每种挂载依次测 `plain` 和 `attr`。如下为单轮的核心操作，已包含在脚本中，无需另跑。
+[client.sh](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/ea-reply/client.sh) 先挂载 `nounix`，卸载后再挂载 `posix`。每次都检查 `findmnt` 的来源、类型与实际选项。每种挂载依次测 `plain` 和 `attr`。如下为单轮的核心操作，已包含在脚本中，无需另跑。
 
 ```bash
 # 挂载选项为 username=root,vers=3.1.1,$mode,actimeo=3600,nohandlecache,closetimeo=0
@@ -128,7 +133,7 @@ mode=nounix
 bash trace-server.sh 2>&1 | tee "results/$v-$mode-trace.log"
 ```
 
-[trace-client.sh](trace-client.sh) 对每棵树中的 4 个文件执行 `getfattr -d`，记录列举属性与读取属性的系统调用次数。[trace-server.sh](trace-server.sh) 建立独立的 tracefs 实例，记录 ksmbd 函数调用和 `kmem:kmalloc` 事件。用 [check-trace.sh](check-trace.sh) 按工作线程核对 `smb2_allocate_rsp_buf → bytes_req → smb2_open → smb2_query_info → smb2_get_ea → smb2_close`，排除普通路径查询。
+[trace-client.sh](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/ea-reply/trace-client.sh) 对每棵树中的 4 个文件执行 `getfattr -d`，记录列举属性与读取属性的系统调用次数。[trace-server.sh](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/ea-reply/trace-server.sh) 建立独立的 tracefs 实例，记录 ksmbd 函数调用和 `kmem:kmalloc` 事件。用 [check-trace.sh](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/ea-reply/check-trace.sh) 按工作线程核对 `smb2_allocate_rsp_buf → bytes_req → smb2_open → smb2_query_info → smb2_get_ea → smb2_close`，排除普通路径查询。
 
 另做一次只挂载、卸载的对照，核实 ksmbd 状态计数。按下列顺序在对应虚拟机执行。
 
@@ -157,13 +162,13 @@ umount /tmp/s_test &&
 rmdir /tmp/s_test
 ```
 
-完成目标版后在原构建终端执行 `git diff --quiet && git diff --cached --quiet && git checkout --detach "$parent"`，用相同命令编译。重新启动两台虚拟机，设置 `v=parent`，复用相同的数据盘与工作目录，重复第 2～5 步。
+完成目标版后在原构建终端执行 `git diff --quiet && git diff --cached --quiet && git checkout --detach "$parent" && v=parent`，用相同命令编译并部署。重启两台虚拟机，复用相同的数据盘与工作目录，重复第 2～5 步。
 
-两版完成后，从新工作目录运行如下命令。复算历史日志时，使用原脚本和对应的日志，无需启动虚拟机。先核对构建、实际挂载及数据，再检查跟踪和逐轮计数。汇总按第 1～5 轮计算每组中位数和均值，差值为父提交减目标版，百分比为差值除以父提交乘 100。
+两版完成后，在原构建终端运行以下命令。复算历史日志时，使用原脚本和对应的日志，无需启动虚拟机。先核对构建、实际挂载及数据，再检查跟踪和逐轮计数。汇总按第 1～5 轮计算每组中位数和均值，差值为父提交减目标版，百分比为差值除以父提交乘 100。
 
 ```bash
 (
-    cd results &&
+    cd "$work/results" &&
     bash ../verify.sh &&
     bash ../check-trace.sh &&
     bash ../summarize.sh

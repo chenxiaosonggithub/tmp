@@ -1,8 +1,8 @@
 # 04 · 双 FLUSH
 
-**Subject** `smb/server: reserve small buffers for fixed-size replies in compounds` · [补丁索引](../README.md)
+**Subject** `smb/server: reserve small buffers for fixed-size replies in compounds` · [补丁索引](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/README.md)
 
-[复测步骤](methods.md) · [配置](case.conf) · [客户端](client.sh) · [服务端](server.sh) · [测试程序](compound.c) · [汇总脚本](summarize.py) · [全部用例](../common/README.md)
+[复测步骤](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/fixed-compound-reply/methods.md) · [配置](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/fixed-compound-reply/case.conf) · [客户端](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/fixed-compound-reply/client.sh) · [服务端](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/fixed-compound-reply/server.sh) · [测试程序](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/fixed-compound-reply/compound.c) · [汇总脚本](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/fixed-compound-reply/summarize.py) · [全部用例](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/common/README.md)
 
 每轮 N = 105,000 次。对同一打开句柄发送两项 FLUSH，检查两个响应和 2 × N 次 Flushes。
 
@@ -28,8 +28,8 @@
 
 固定响应命令，测 FLUSH + FLUSH。复合请求的主响应缓冲区从 **4,194,756 B 降至 900 B**，少申请 4,193,856 B（99.98%）。`smb2_rsp_bound()` 识别 FLUSH 等定长回复，双 FLUSH 为 `4 + 2 × 448 = 900`。
 
-多加一项小响应再增加 448 B。 [内存统计口径](../common/memory.md)
+多加一项小响应再增加 448 B。 [内存统计口径](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/common/memory.md)
 
 ## 测试范围
 
-挂载 `test`。两版加载同一份[复合请求测试模块](compound-client.diff)，只在 `/mnt/smb-compound-bench` 上构造指定组合。普通文件操作难以固定发出相同的请求链。
+挂载 `test`。两版加载同一份[复合请求测试模块](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/fixed-compound-reply/compound-client.diff)，只在 `/mnt/smb-compound-bench` 上构造指定组合。普通文件操作难以固定发出相同的请求链。

@@ -1,18 +1,18 @@
 # CIFS 与 ksmbd 优化补丁及测试目录
 
-按补丁的完整 Subject 查找测试目录。点击目录名可查看测试结果和复测步骤。
+按补丁的完整 Subject 查找测试目录。点击目录名查看测试脚本，点击 Subject 查看对应的 `README.md`。复测前先在构建终端设置[路径变量](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/common/methods.md#路径变量)。
 
 | 测试目录 | Subject |
 | --- | --- |
-| [`compression-sample`](compression-sample/README.md) | `cifs: size the compression sample buffer for alternate blocks` |
-| [`set-info`](set-info/README.md) | `cifs: use small request buffers for short SMB2 SET_INFO` |
-| [`query-info`](query-info/README.md) | `cifs: use small request buffers for short SMB2 QUERY_INFO` |
-| [`zero-holes`](zero-holes/README.md) | `ksmbd: defer zero buffer allocation until the first hole` |
-| [`zero-data`](zero-data/README.md) | `ksmbd: size the zero buffer to the FSCTL_SET_ZERO_DATA range` |
-| [`stream-read`](stream-read/README.md) | `ksmbd: reuse the stream xattr buffer for READ replies` |
-| [`short-file-all-reply`](short-file-all-reply/README.md) | `ksmbd: limit compound FILE_ALL_INFORMATION replies to the output size` |
-| [`ea-value`](ea-value/README.md) | `ksmbd: read extended attribute values directly into the reply` |
-| [`snapshot-reparse-reply`](snapshot-reparse-reply/README.md) | `ksmbd: use small replies for snapshot and reparse point queries` |
-| [`compound-tail-read`](compound-tail-read/README.md) | `ksmbd: skip the payload reservation for a final compound READ` |
-| [`posix-query-name`](posix-query-name/README.md) | `ksmbd: convert short POSIX query names directly into the reply` |
-| [`file-all-info-reply`](file-all-info-reply/README.md) | `ksmbd: use a small buffer for standalone FILE_ALL_INFORMATION` |
+| [`compression-sample`](https://github.com/chenxiaosonggithub/tmp/tree/master/gnu-linux/smb/test/tmp-optimization/compression-sample) | [`cifs: size the compression sample buffer for alternate blocks`](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/compression-sample/README.md) |
+| [`set-info`](https://github.com/chenxiaosonggithub/tmp/tree/master/gnu-linux/smb/test/tmp-optimization/set-info) | [`cifs: use small request buffers for short SMB2 SET_INFO`](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/set-info/README.md) |
+| [`query-info`](https://github.com/chenxiaosonggithub/tmp/tree/master/gnu-linux/smb/test/tmp-optimization/query-info) | [`cifs: use small request buffers for short SMB2 QUERY_INFO`](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/query-info/README.md) |
+| [`zero-holes`](https://github.com/chenxiaosonggithub/tmp/tree/master/gnu-linux/smb/test/tmp-optimization/zero-holes) | [`ksmbd: defer zero buffer allocation until the first hole`](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/zero-holes/README.md) |
+| [`zero-data`](https://github.com/chenxiaosonggithub/tmp/tree/master/gnu-linux/smb/test/tmp-optimization/zero-data) | [`ksmbd: size the zero buffer to the FSCTL_SET_ZERO_DATA range`](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/zero-data/README.md) |
+| [`stream-read`](https://github.com/chenxiaosonggithub/tmp/tree/master/gnu-linux/smb/test/tmp-optimization/stream-read) | [`ksmbd: reuse the stream xattr buffer for READ replies`](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/stream-read/README.md) |
+| [`short-file-all-reply`](https://github.com/chenxiaosonggithub/tmp/tree/master/gnu-linux/smb/test/tmp-optimization/short-file-all-reply) | [`ksmbd: limit compound FILE_ALL_INFORMATION replies to the output size`](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/short-file-all-reply/README.md) |
+| [`ea-value`](https://github.com/chenxiaosonggithub/tmp/tree/master/gnu-linux/smb/test/tmp-optimization/ea-value) | [`ksmbd: read extended attribute values directly into the reply`](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/ea-value/README.md) |
+| [`snapshot-reparse-reply`](https://github.com/chenxiaosonggithub/tmp/tree/master/gnu-linux/smb/test/tmp-optimization/snapshot-reparse-reply) | [`ksmbd: use small replies for snapshot and reparse point queries`](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/snapshot-reparse-reply/README.md) |
+| [`compound-tail-read`](https://github.com/chenxiaosonggithub/tmp/tree/master/gnu-linux/smb/test/tmp-optimization/compound-tail-read) | [`ksmbd: skip the payload reservation for a final compound READ`](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/compound-tail-read/README.md) |
+| [`posix-query-name`](https://github.com/chenxiaosonggithub/tmp/tree/master/gnu-linux/smb/test/tmp-optimization/posix-query-name) | [`ksmbd: convert short POSIX query names directly into the reply`](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/posix-query-name/README.md) |
+| [`file-all-info-reply`](https://github.com/chenxiaosonggithub/tmp/tree/master/gnu-linux/smb/test/tmp-optimization/file-all-info-reply) | [`ksmbd: use a small buffer for standalone FILE_ALL_INFORMATION`](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/file-all-info-reply/README.md) |

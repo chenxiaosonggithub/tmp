@@ -1,6 +1,6 @@
 # ksmbd 流信息查询性能对比
 
-**Subject** `smb/server: limit stream information replies to the requested length` · [补丁索引](../README.md)
+**Subject** `smb/server: limit stream information replies to the requested length` · [补丁索引](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/README.md)
 
 与父提交相比，四组测试中每 10 万次查询的中位耗时减少 **50.47%～58.68%**。降幅最大的是 POSIX 挂载下带两个命名流的文件，每轮节省 17.692 秒。
 
@@ -37,20 +37,18 @@
 | 目标提交 | posix | plain | 13.752 | 13.613 | 13.825 | 14.032 | 14.014 |
 | 目标提交 | posix | named | 12.857 | 12.010 | 12.457 | 12.502 | 12.283 |
 
-[逐轮原始数据](samples.csv) · [完整统计](summary.csv) · [目标提交日志](target-client.log) · [父提交日志](parent-client.log)
-
 ## 核验与环境恢复
 
 - 共 40 轮正式计时，合计 400 万次查询，范围为 12.010～30.623 秒。每个版本每种挂载的客户端计数均为 1,200,011 次 QUERY_INFO，含预热、校验及文件系统操作。CREATE、QUERY_INFO 和 CLOSE 失败数均为 0。
 - 两版的服务端统计完全一致。每次挂载对应 2 个全局 `other` 状态计数。短跑及正式测试合计挂载 4 次，计数均为 8。另做仅挂载和卸载两种模式的对照后，计数均为 12。对照也能观察到相同增量，没有额外的流查询失败。
 - 两次构建各阶段成功。关机切换版本时 QEMU 报告 `/etc/qemu-ifdown` 返回 256，服务端关机时还有一条 ens3 队列提示。两轮测试均通过 ens2 的同一地址完成。客户端与服务端内核日志检查未发现 panic、Oops 或内核告警堆栈。
-- 测试结束后卸载了 CIFS 共享和服务端测试盘，清理了创建的文件，停止了本次启动的 ksmbd。未修改服务端配置。源码已恢复到原分支 `for-ai`，工作树干净。构建产物和两台保留运行的虚拟机仍对应最后构建的父提交。
+- 测试结束后卸载了 CIFS 共享和服务端测试盘，清理了创建的文件，停止了本次启动的 ksmbd。未修改服务端配置。源码已恢复到原分支，工作树干净。构建产物和两台保留运行的虚拟机仍对应最后构建的父提交。
 
 ## 方法与复现
 
 在两台 Fedora 40 x86_64 QEMU/KVM 虚拟机之间测试。smb client 的地址为 `192.168.53.108`，smb server 的地址为 `192.168.53.107`。使用 ksmbd 的 `test` 共享和同一块 ext4 测试盘。两版均运行 `7.4.0-rc6+`。
 
-- 先测目标提交，再测父提交。两次均通过 `bash ../x86_64-build.sh all` 编译并重启两台虚拟机。两个版本的 `.config`、`bzImage` 和 `cifs.ko` 的 SHA-256 一致。服务端实际加载的 `ksmbd.ko` Build ID 分别为 `c68fd475142525ee6539de91d0a5fe9f2792d760` 和 `bad160198235e8bea81d9edfb823e5d23453dc2f`。
+- 先测目标提交，再测父提交。每版编译完成后均重启两台虚拟机。两个版本的 `.config`、`bzImage` 和 `cifs.ko` 的 SHA-256 一致。服务端实际加载的 `ksmbd.ko` Build ID 分别为 `c68fd475142525ee6539de91d0a5fe9f2792d760` 和 `bad160198235e8bea81d9edfb823e5d23453dc2f`。
 - 分别使用 `vers=3.1.1,nounix,nohandlecache`、`vers=3.1.1,posix,nohandlecache`，以 `findmnt` 返回的完整选项核实实际模式。每种模式依次测试 `plain` 和 `named`。两者均为空文件，前者只有默认流，后者另有 `:one:$DATA` 和 `:two:$DATA`，内容分别为 `abc`、`def`。
 - 由 Bash 准备文件、检查挂载、调用测试、卸载和汇总。内嵌 Python 在同一文件描述符上循环调用 `CIFS_QUERY_INFO`，每次恢复请求头 `(1, 22, 0, 0, 16384, 0)`。初次查询和每轮最后一次查询均核对返回长度、流名和大小。普通文件返回 38 字节，命名流文件返回 134 字节。
 - 每个版本均先短跑校验，再正式测试。每组正式测试先单次校验，再预热 10 万次，之后连续测 5 轮，每轮 10 万次。使用 `perf_counter_ns()` 计时。统计包括重填请求头和同步 ioctl，不计入挂载、打开本地文件描述符、校验、预热及打印。短跑数据单独保存，未纳入统计。

@@ -6,15 +6,15 @@
 
 下列命令在测试目录旁新建工作目录，复制脚本和查询程序，按 Subject 定位目标提交并解析父提交。`sed` 只更新 `summarize.py` 副本中的预期版本。确保构建机和两台虚拟机都能访问该目录，且目录位于被测 SMB 共享之外。需要 Bash、GCC、cifs-utils、util-linux、coreutils、awk、hyperfine、jq、Python 3 和支持函数跟踪及 kmem 事件的 tracefs。
 
-在 ai-build 终端使用包含该补丁的内核分支。确认 Git 检查与切换成功后继续。
+在构建终端按[路径变量](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/common/methods.md#路径变量)说明设置 `KERNEL_SRC` 和 `SMB_TEST_DIR`，确认当前内核分支包含该补丁。确认 Git 检查与切换成功后继续。
 
 ```bash
-src=/home/chenxiaosong/code/tmp/gnu-linux/smb/test/optimization/fixed-query-info-reply
+src="$SMB_TEST_DIR/optimization/fixed-query-info-reply" &&
 work=$(mktemp -d "$src/../fixed-query-run.XXXXXX") &&
 mkdir "$work/results" &&
 cp "$src"/*.sh "$src"/query.c "$src"/summarize.py "$work/" &&
 echo "work=$work" &&
-cd /home/chenxiaosong/code/kernel-for-ai &&
+cd "$KERNEL_SRC" &&
 orig_branch=$(git symbolic-ref --short HEAD) &&
 orig_head=$(git rev-parse HEAD) &&
 subject='smb/server: bound compound replies for fixed-size QUERY_INFO classes' &&
@@ -29,11 +29,16 @@ git checkout --detach "$target" &&
 v=target
 ```
 
-两版都执行下列构建与核验步骤。检查 olddefconfig、bzImage、modules 和 modules_install 四个阶段。底层脚本可能覆盖失败状态，遇到 `fail` 或 make 报错即停止。
+两版使用相同的内核配置和工具链，分别保存构建摘要。构建失败时停止测试。
 
 ```bash
 log=$(mktemp)
-bash ../x86_64-build.sh all > "$log" 2>&1
+(
+    export LC_ALL=C LLVM=1
+    make O=x86_64-build olddefconfig &&
+    make O=x86_64-build -j"$(nproc)" bzImage modules &&
+    make O=x86_64-build INSTALL_MOD_PATH="$PWD/x86_64-build/mod" modules_install
+) > "$log" 2>&1
 rc=$?
 {
     git rev-parse HEAD
@@ -53,7 +58,7 @@ rc=$?
 } | tee "$work/results/$v-build.log"
 ```
 
-编译通过后，在两个 Docker 终端分别进入 smb client 和 smb server 的虚拟机启动目录，执行 `bash start.sh`。两台虚拟机都以 root 登录，核实地址、版本与内核 notes。两次构建的版本字符串相同，还要核实已加载模块的 Build ID。
+编译通过后，将内核和模块部署到两台虚拟机。在两个终端分别进入 smb client 和 smb server 的虚拟机启动目录，执行 `bash start.sh`。两台虚拟机都以 root 登录，核实地址、版本与内核 notes。两次构建的版本字符串相同，还要核实已加载模块的 Build ID。
 
 ```bash
 # 两台虚拟机都执行，父提交改为 v=parent
@@ -75,7 +80,7 @@ systemctl start ksmbd &&
 systemctl is-active ksmbd
 ```
 
-仅首次准备时执行 `bash server.sh create | tee results/target-prepare.log`。它用 mktemp 创建一个空文件，将随机文件名保存到工作目录的 `name`。本次在正式启动前完成了准备和[工作量预检](results/target-pilot.log)，随后重启了两台虚拟机。预检数据不参与统计。复用同一文件，保留 inode、时间和文件系统可用空间。测试期间不向该卷写入其他数据。
+仅首次准备时执行 `bash server.sh create | tee results/target-prepare.log`。它用 mktemp 创建一个空文件，将随机文件名保存到工作目录的 `name`。本次在正式启动前完成了准备和工作量预检，随后重启了两台虚拟机。预检数据不参与统计。复用同一文件，保留 inode、时间和文件系统可用空间。测试期间不向该卷写入其他数据。
 
 两版正式测试前均在 smb server 执行下列命令，要求 `clients` 为 0。
 
@@ -114,7 +119,7 @@ mountpoint /mnt
 cat /proc/fs/ksmbd/server > "results/$v.after"
 ```
 
-[client.sh](client.sh) 核对实际挂载参数，将测试文件只读打开为文件描述符 9，保持到本次挂载的全部轮次结束。脚本在客户端临时目录中编译 [query.c](query.c)，逐轮执行与以下命令等价的操作。每轮只启动一个查询进程。
+[client.sh](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/fixed-query-info-reply/client.sh) 核对实际挂载参数，将测试文件只读打开为文件描述符 9，保持到本次挂载的全部轮次结束。脚本在客户端临时目录中编译 [query.c](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/fixed-query-info-reply/query.c)，逐轮执行与以下命令等价的操作。每轮只启动一个查询进程。
 
 ```bash
 # 已在临时目录编译 query，且文件描述符 9 已打开
@@ -147,7 +152,7 @@ bash trace-server.sh 2>&1 | tee "results/$v-$mode-trace.log"
 2. 看到 `DONE nounix` 后在 smb server 按回车。等待跟踪脚本结束，再在 smb client 按回车。
 3. 看到 `READY posix` 时，在 smb server 将 `mode` 改为 `posix` 并重复上述流程。最终确认 smb client 已显示 `complete trace` 且 `/mnt` 已卸载。
 
-[trace-server.sh](trace-server.sh) 仅在独立 tracefs 实例中启用函数跟踪与 `kmem:kmalloc` 事件。检查每次分配及后续三条命令都落在同一工作线程上，后十次还须进入 `get_file_basic_info()`。跟踪窗口不含挂载和本地文件描述符的打开与关闭。
+[trace-server.sh](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/fixed-query-info-reply/trace-server.sh) 仅在独立 tracefs 实例中启用函数跟踪与 `kmem:kmalloc` 事件。检查每次分配及后续三条命令都落在同一工作线程上，后十次还须进入 `get_file_basic_info()`。跟踪窗口不含挂载和本地文件描述符的打开与关闭。
 
 ## 5. 切换到父提交、清理和复算
 
@@ -163,7 +168,7 @@ umount /tmp/s_test &&
 rmdir /tmp/s_test
 ```
 
-在两台虚拟机内核实 `root@gnu` 后关机。拿到目标版结果后，在原构建终端切换到父提交。
+确认两个终端都在测试虚拟机内后分别关机。拿到目标版结果后，在原构建终端切换到父提交。
 
 ```bash
 git diff --quiet && git diff --cached --quiet &&
@@ -173,11 +178,11 @@ v=parent
 
 按步骤 1 的同一方法编译并检查父提交。重新启动相同的两台虚拟机，设 `v=parent`，重复步骤 2～5。父提交只复用文件。
 
-在新工作目录执行以下命令。复算历史日志时，使用原脚本和对应的日志。脚本核验构建和运行中的模块、挂载选项、测试文件、逐轮返回值、CIFS 计数、服务端计数及跟踪结果。服务端附加计数和文件属性预期值来自本次环境，其他环境须先检查对照日志。
+在原构建终端执行以下命令。复算历史日志时，使用原脚本和对应的日志。脚本核验构建和运行中的模块、挂载选项、测试文件、逐轮返回值、CIFS 计数、服务端计数及跟踪结果。服务端附加计数和文件属性预期值来自本次环境，其他环境须先检查对照日志。
 
 ```bash
 set -o pipefail
-(cd results && python3 ../summarize.py | tee verification.log)
+(cd "$work/results" && python3 ../summarize.py | tee verification.log)
 ```
 
 `samples.tsv` 中第 0 轮为预热，第 1～5 轮参与统计。仅在挂载方式和查询类别均相同的组合内比较。节省秒数为父提交减目标版，降幅为节省秒数除以父提交耗时再乘 100%。

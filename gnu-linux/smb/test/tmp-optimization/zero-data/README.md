@@ -1,8 +1,8 @@
 # 14 · 4 KiB 清零
 
-**Subject** `ksmbd: size the zero buffer to the FSCTL_SET_ZERO_DATA range` · [补丁索引](../README.md)
+**Subject** `ksmbd: size the zero buffer to the FSCTL_SET_ZERO_DATA range` · [补丁索引](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/README.md)
 
-[复测步骤](methods.md) · [配置](case.conf) · [客户端](client.sh) · [服务端](server.sh) · [测试程序](vfs.c) · [汇总脚本](summarize.py) · [全部用例](../../optimization/common/README.md)
+[复测步骤](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/zero-data/methods.md) · [配置](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/zero-data/case.conf) · [客户端](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/zero-data/client.sh) · [服务端](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/zero-data/server.sh) · [测试程序](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/zero-data/vfs.c) · [汇总脚本](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/zero-data/summarize.py) · [全部用例](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/common/README.md)
 
 每轮 N = 165,000 次。对已分配的普通 8 KiB 文件执行 FSCTL_SET_ZERO_DATA，范围 [0,4096)。前半段预置为零，后半段全 Z，复测不改变字节内容。
 
@@ -28,7 +28,7 @@
 
 非稀疏文件清零 4 KiB，清零缓冲。本例指定的单块缓冲区从 **65,536 B 降至 4,096 B**，少申请 61,440 B（93.75%）。`fs/smb/server/vfs.c:1064`，`ksmbd_vfs_zero_data()` 把范围裁到 EOF，再取 `min(有效长度, 64 KiB)`。
 
-有效范围达到 64 KiB 时大小不变。稀疏文件打洞走另一条路径。 [内存统计口径](../../optimization/common/memory.md)
+有效范围达到 64 KiB 时大小不变。稀疏文件打洞走另一条路径。 [内存统计口径](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/common/memory.md)
 
 ## 测试范围
 

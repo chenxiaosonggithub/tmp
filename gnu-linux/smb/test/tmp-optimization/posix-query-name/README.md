@@ -1,10 +1,10 @@
 # ksmbd 短 POSIX 文件名查询的耗时对比
 
-**Subject** `ksmbd: convert short POSIX query names directly into the reply` · [补丁索引](../README.md)
+**Subject** `ksmbd: convert short POSIX query names directly into the reply` · [补丁索引](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/README.md)
 
 **确认了分配优化，未测出稳定的端到端提速。** 对 64 字节的 ASCII 文件名，应用补丁后每次 POSIX 查询省掉一次 130 B 的临时 UTF-16 分配。每轮 20 万次查询，两版分别启动时 POSIX 中位耗时减少 2.342 秒（9.42%），但未修改的非 POSIX 路径也减少了 6.20%。同次开机交替加载模块后，POSIX 四对差值的中位数为节省 0.675 秒，平均却多用 0.465 秒。现有数据不足以把固定比例的耗时降幅归因于这个补丁。
 
-[复测步骤](methods.md) · [客户端](client.sh) · [查询程序](query.c) · [服务端](server.sh) · [分配跟踪](trace-server.sh) · [交替测试](paired.sh)
+[复测步骤](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/posix-query-name/methods.md) · [客户端](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/posix-query-name/client.sh) · [查询程序](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/posix-query-name/query.c) · [服务端](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/posix-query-name/server.sh) · [分配跟踪](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/posix-query-name/trace-server.sh) · [交替测试](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/posix-query-name/paired.sh)
 
 ## 分别启动两版内核的测试
 
@@ -22,9 +22,7 @@
 | 非 POSIX | 父提交 | 23.806 | 25.002 | 24.943 | 24.230 | 24.707 | 24.538 |
 | 非 POSIX | 目标版 | 23.567 | 23.024 | 23.175 | 23.624 | 23.164 | 23.311 |
 
-逐轮单位为秒。按均值计算，POSIX 耗时减少 9.71%，非 POSIX 减少 5.00%。[父提交服务端时钟日志](results/parent-server-clock.log)在开机后 319.425 秒记录一次 `Watchdog remote CPU 1 read timed out`，时钟源仍为 `kvm-clock`。所有轮次均保留。非 POSIX 对照也明显变快，说明分开启动、固定顺序的结果可能受到环境影响。不能直接从 9.42% 中扣掉 6.20% 来估算补丁收益。
-
-[目标版日志](results/target-bench.log) · [父提交日志](results/parent-bench.log) · [逐轮计数与耗时](results/samples.tsv) · [hyperfine 数据](results/hyperfine.json) · [汇总](results/summary.tsv) · [核验记录](results/verification.log)
+逐轮单位为秒。按均值计算，POSIX 耗时减少 9.71%，非 POSIX 减少 5.00%。父提交的服务端在开机后 319.425 秒记录一次 `Watchdog remote CPU 1 read timed out`，时钟源仍为 `kvm-clock`。所有轮次均保留。非 POSIX 对照也明显变快，说明分开启动、固定顺序的结果可能受到环境影响。不能直接从 9.42% 中扣掉 6.20% 来估算补丁收益。
 
 ## 同一次开机交替加载服务端模块
 
@@ -46,16 +44,14 @@
 
 这里先在每对内做差、计算降幅，再分别取中位数。第 2 对中 POSIX 父提交用时 18.015 秒，目标版用时 23.027 秒，两轮的查询数量和返回值都正确，保留原始结果。非 POSIX 的差值范围也很大。仅凭 4 对样本无法分离调度、网络抖动和短路径优化各自的影响。
 
-[补测构建](results/paired-build.log) · [服务端与文件](results/paired-verify.log) · [逐轮数据](results/paired-samples.tsv) · [汇总](results/paired-summary.tsv) · [核验与逐对差值](results/paired-verification.log)
-
 ## 计时路径与单一变量
 
 两台 x86-64 Fedora QEMU 虚拟机上都使用 `7.4.0-rc6+` 和 `kvm-clock`。先测目标提交，再测父提交。两版均重新编译并重启两台虚拟机。只在同一挂载方式内比较。
 
-- [目标版构建](results/target-build.log)和[父提交构建](results/parent-build.log)中，源码差异只有 `fs/smb/server/smb2pdu.c`。内核配置、镜像、内核 notes 和 `cifs.ko` 的 SHA-256 一致。`ksmbd.ko` 不同，实际加载的两个模块 Build ID 均与当次构建一致。
-- [目标版服务端](results/target-verify.log)和[父提交服务端](results/parent-verify.log)都是 smb server 上的 ksmbd，未修改共享配置。复用同一 ext4 卷和同一批文件。计时文件位于共享根目录，名字为 64 字节 ASCII，inode 16385，内容为 5 字节 `hello`。
+- 两版源码差异只有 `fs/smb/server/smb2pdu.c`。内核配置、镜像、内核 notes 和 `cifs.ko` 的 SHA-256 一致。`ksmbd.ko` 不同，实际加载的两个模块 Build ID 均与当次构建一致。
+- 两版均在 smb server 上运行 ksmbd，共享配置不变。复用同一 ext4 卷和同一批文件。计时文件位于共享根目录，名字为 64 字节 ASCII，inode 16385，内容为 5 字节 `hello`。
 - smb client（192.168.53.108）把 `//192.168.53.107/test` 挂载到 `/mnt`。两版均先用 `nounix`，再用 `posix`，其他指定选项都是 `username=root,vers=3.1.1,actimeo=3600,nohandlecache,closetimeo=0`。脚本核对实际挂载选项和测试程序摘要。
-- 用 [query.c](query.c) 在预先打开的只读文件描述符上执行 `statx`，设置 `AT_EMPTY_PATH | AT_STATX_FORCE_SYNC`，每次校验大小为 5。这对应补丁说明中的 `stat --cached=never` 查询，单进程循环避免重复启动命令。hyperfine 测量整个进程，包括客户端、网络、服务端和返回值校验。文件准备、挂载、打开、读计数以及跟踪均在计时外。
+- 用 [query.c](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/posix-query-name/query.c) 在预先打开的只读文件描述符上执行 `statx`，设置 `AT_EMPTY_PATH | AT_STATX_FORCE_SYNC`，每次校验大小为 5。这对应补丁说明中的 `stat --cached=never` 查询，单进程循环避免重复启动命令。hyperfine 测量整个进程，包括客户端、网络、服务端和返回值校验。文件准备、挂载、打开、读计数以及跟踪均在计时外。
 
 ## 为什么需要两种挂载
 
@@ -74,13 +70,13 @@
 | 128 字节 | 10 × 258 B | 10 × 258 B | 去掉终止符后可放入响应 |
 | 129 字节 | 10 × 260 B | 10 × 260 B | 额外使用一个 iov |
 
-对比 [POSIX 父提交](results/parent-posix-trace.log)和[目标版](results/target-posix-trace.log)，64 字节文件名每次少一次 130 B 临时申请。按每轮 20 万次推算，少申请 20 万次，累计申请量少 26,000,000 B。这个数字是请求字节数之和，不表示峰值内存减少了 26 MB。[非 POSIX 父提交](results/parent-nounix-trace.log)和[目标版](results/target-nounix-trace.log)均未进入上述 POSIX 分支。两种路径仍会申请原始文件名缓冲区。
+在 POSIX 挂载下，查询 64 字节文件名时，目标版比父提交少一次 130 B 临时申请。按每轮 20 万次推算，少申请 20 万次，累计申请量少 26,000,000 B。这个数字是请求字节数之和，不表示峰值内存减少了 26 MB。非 POSIX 挂载下，两版均未进入上述 POSIX 分支。两种路径仍会申请原始文件名缓冲区。
 
 ## 请求计数与复算
 
-每轮客户端 `QueryInfos` 增加 200,000，`Creates`、`Closes`、三类失败和重连增量均为 0。每版服务端在第一组计时窗口内共增加 2,400,014 条 `QUERY_INFO`，其中 2,400,000 条来自预热和正式计时，剩余 14 条与挂载及文件准备有关。每版 `warning` 增量为 0，`error` 增量为 4，均计入 `other`。与[目标版对照](results/target-control.log)和[父提交对照](results/parent-control.log)分别扣除指定的查询后，所有命令与状态计数增量一致。四个独立跟踪窗口的 `error` 增量均为 0。
+每轮客户端 `QueryInfos` 增加 200,000，`Creates`、`Closes`、三类失败和重连增量均为 0。每版服务端在第一组计时窗口内共增加 2,400,014 条 `QUERY_INFO`，其中 2,400,000 条来自预热和正式计时，剩余 14 条与挂载及文件准备有关。每版 `warning` 增量为 0，`error` 增量为 4，均计入 `other`。两版分别与各自的对照组比较，扣除指定的查询后，所有命令与状态计数增量一致。四个独立跟踪窗口的 `error` 增量均为 0。
 
-在本目录中从原始日志复算，两组统计分别输出到 `results/`。
+复测后，在工作目录从日志复算，两组统计分别输出到 `results/`。
 
 ```bash
 (cd results && python3 ../summarize.py && python3 ../paired.py)
@@ -88,6 +84,6 @@
 
 ## 清理与恢复
 
-两组共 36 轮正式计时、8 轮预热，累计 8,800,000 次计时查询。所有计时轮次均超过 10 秒。已卸载 CIFS、[删除本次 4 个文件](results/cleanup.log)、停止 ksmbd、卸载测试卷并关闭两台虚拟机。补测最后加载的是父提交模块，清理日志中磁盘模块摘要为目标版，运行中 Build ID 为父提交。两份临时模块副本已删除，源码恢复到原分支 `for-ai`，构建目录保留最后一次编译的目标版产物。
+两组共 36 轮正式计时、8 轮预热，累计 8,800,000 次计时查询。所有计时轮次均超过 10 秒。已卸载 CIFS、删除本次 4 个文件、停止 ksmbd、卸载测试卷并关闭两台虚拟机。补测最后加载的是父提交模块，清理日志中磁盘模块摘要为目标版，运行中 Build ID 为父提交。两份临时模块副本已删除，源码恢复到原分支，构建目录保留最后一次编译的目标版产物。
 
 QEMU 关机后网络清理脚本 `/etc/qemu-ifdown` 返回 256。各次启动后均核实网络地址和挂载，所有计时轮次的 CIFS 重连增量均为 0。

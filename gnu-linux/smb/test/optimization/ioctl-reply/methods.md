@@ -6,9 +6,10 @@
 
 ## 1. 构建，重启两台虚拟机
 
-先在构建终端进入 `kernel-for-ai`，保存原分支和提交。先测目标版，再测父提交。
+在构建终端按[路径变量](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/common/methods.md#路径变量)说明设置 `KERNEL_SRC`，保存原分支和提交。先测目标版，再测父提交。
 
 ```bash
+cd "$KERNEL_SRC" &&
 orig_branch=$(git symbolic-ref --short HEAD) &&
 orig_head=$(git rev-parse HEAD) &&
 subject='smb/server: bound variable IOCTL replies by MaxOutputResponse' &&
@@ -16,11 +17,10 @@ target=$(git log -1 --format=%H --fixed-strings --grep="$subject" HEAD) &&
 test -n "$target" && test "$(git show -s --format=%s "$target")" = "$subject" &&
 parent=$(git rev-parse "$target^1") &&
 git diff --quiet && git diff --cached --quiet &&
-git checkout --detach "$target" &&
-bash ../x86_64-build.sh all
+git checkout --detach "$target"
 ```
 
-检查 olddefconfig、bzImage、modules 和 modules_install 的输出。用下列命令记录构建标识，确认没有构建错误后再重启两台虚拟机。每次登录都检查 `uname -r` 和 `cat /proc/sys/kernel/random/boot_id`。同名内核要核对加载的模块 Build ID。
+构建并部署目标提交的内核和模块，用下列命令记录构建标识，再重启两台虚拟机。每次登录都检查 `uname -r` 和 `cat /proc/sys/kernel/random/boot_id`。同名内核要核对加载的模块 Build ID。
 
 ```bash
 sha256sum x86_64-build/{.config,arch/x86/boot/bzImage}
@@ -62,7 +62,7 @@ if [[ $v == target ]]; then
 fi
 ```
 
-[client.sh](client.sh) 用 `mktemp -d` 新建独立目录并把目录名保存在工作目录的 `name`。先写满 3 MiB 的 A，再用 `fallocate -p` 对首尾各 1 MiB 打洞。后续每次挂载都校验 SHA-256 和两个 seek 偏移，用 `filefrag -v` 记录布局。父提交保留并读取同一个文件。
+[client.sh](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/ioctl-reply/client.sh) 用 `mktemp -d` 新建独立目录并把目录名保存在工作目录的 `name`。先写满 3 MiB 的 A，再用 `fallocate -p` 对首尾各 1 MiB 打洞。后续每次挂载都校验 SHA-256 和两个 seek 偏移，用 `filefrag -v` 记录布局。父提交保留并读取同一个文件。
 
 服务端可用以下命令检查 inode、数据及测试前计数。确认此时无其他客户端。
 
@@ -114,7 +114,7 @@ bash client.sh "$server" "$v" trace 2>&1 | tee "$v-trace-client.log"
 bash trace-server.sh | tee "$v-$mode-trace.log"
 ```
 
-[trace-client.sh](trace-client.sh) 对同一文件先运行 10 条 seek，再运行 10 条 FIEMAP，记录 lseek 参数和返回值。[trace-server.sh](trace-server.sh) 用独立的 tracefs 实例跟踪响应缓冲区申请、IOCTL 和范围查询。只统计同一工作线程中紧接着处理 `smb2_ioctl` 和 `fsctl_query_allocated_ranges` 的分配，排除开关文件及属性查询。
+[trace-client.sh](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/ioctl-reply/trace-client.sh) 对同一文件先运行 10 条 seek，再运行 10 条 FIEMAP，记录 lseek 参数和返回值。[trace-server.sh](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/ioctl-reply/trace-server.sh) 用独立的 tracefs 实例跟踪响应缓冲区申请、IOCTL 和范围查询。只统计同一工作线程中紧接着处理 `smb2_ioctl` 和 `fsctl_query_allocated_ranges` 的分配，排除开关文件及属性查询。
 
 两种挂载都完成后，在工作目录运行 `bash check-trace.sh "$v"`。它按线程核对范围查询的调用顺序和分配大小，同时核对客户端 10 对 seek 的偏移与返回值。
 
@@ -141,7 +141,7 @@ umount /tmp/s_test &&
 rmdir /tmp/s_test
 ```
 
-目标版完成后，在原构建终端执行 `git checkout --detach "$parent" && bash ../x86_64-build.sh all`。检查构建，重启两台虚拟机，切换到 `v=parent`，复用工作目录，重复第 2 至 5 步。
+目标版完成后，在原构建终端执行 `git checkout --detach "$parent"`。按第 1 步构建并部署父提交的内核和模块，重启两台虚拟机。设 `v=parent`，复用工作目录，重复第 2 至 5 步。
 
 在工作目录执行 `bash summarize.sh collect`，合并所有轮次和 hyperfine JSON，检查样本数、耗时、IOCTL 计数、失败数、FLUSH 和退出码，计算中位数及均值。用已合并的数据复算时执行 `bash summarize.sh`。正值表示节省时间，百分比以父提交为分母。
 

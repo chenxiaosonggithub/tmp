@@ -1,10 +1,10 @@
 # ksmbd 按 OutputBufferLength 分配扩展属性响应的耗时对比
 
-**Subject** `smb/server: bound extended attribute replies by OutputBufferLength` · [补丁索引](../README.md)
+**Subject** `smb/server: bound extended attribute replies by OutputBufferLength` · [补丁索引](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/README.md)
 
 在本次两台 Fedora QEMU 虚拟机上，该补丁让 `getfattr -R -d` 扫描目录树的**中位耗时降低 57.47%～59.48%，每轮节省 19.874～22.380 秒**。四组中，目标版最慢的一轮都快于对应父提交最快的一轮。
 
-[复测步骤](methods.md) · [客户端](client.sh) · [服务端](server.sh) · [逐轮数据](results/samples.tsv) · [hyperfine 数据](results/hyperfine.json) · [汇总表](results/summary.tsv) · [核验记录](results/verification.log)
+[复测步骤](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/ea-reply/methods.md) · [客户端](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/ea-reply/client.sh) · [服务端](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/ea-reply/server.sh)
 
 ## 每轮节省多少时间
 
@@ -28,7 +28,7 @@ smb client（192.168.53.108）通过 Linux CIFS 挂载 smb server（192.168.53.1
 | `plain` | 1 个目录和 1,999 个空文件，均无用户扩展属性 | 重复 `plain` 56 次 | 空 |
 | `attr` | 文件布局相同，每个对象都有 `user.bench="abc"` | 重复 `attr` 14 次 | 28,000 组路径和属性值 |
 
-每个版本、挂载和目录树组合，先完整预热 1 轮，再正式计时 5 轮。每轮以 hyperfine 计时 `getfattr -R -d`，输出写到客户端 tmpfs。每轮结束后核验退出码、完整输出及 CIFS 请求计数。以下命令假定已经按[复测步骤](methods.md)启动服务、准备数据并进入两台机共享的工作目录。
+每个版本、挂载和目录树组合，先完整预热 1 轮，再正式计时 5 轮。每轮以 hyperfine 计时 `getfattr -R -d`，输出写到客户端 tmpfs。每轮结束后核验退出码、完整输出及 CIFS 请求计数。以下命令假定已经按[复测步骤](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/ea-reply/methods.md)启动服务、准备数据并进入两台机共享的工作目录。
 
 ```bash
 # smb server 在两版正式测试前都校验同一份数据
@@ -62,23 +62,23 @@ unset PASSWD
 
 | 挂载 | 父提交单次申请量 | 目标版单次申请量 | 申请量降幅 |
 | --- | ---: | ---: | ---: |
-| nounix | [4,194,756 B](results/parent-nounix-trace.log) | [16,476 B](results/target-nounix-trace.log) | 99.61% |
-| posix | [4,194,756 B](results/parent-posix-trace.log) | [16,476 B](results/target-posix-trace.log) | 99.61% |
+| nounix | 4,194,756 B | 16,476 B | 99.61% |
+| posix | 4,194,756 B | 16,476 B | 99.61% |
 
 本次客户端 `CIFSMaxBufSize` 为 16,384 字节，按 `smb2_query_eas()` 计算，`OutputBufferLength = 16,384 − 880 − 124 = 15,380` 字节。父提交在复合请求中对 `FILE_FULL_EA_INFORMATION` 回退到大缓冲区。目标版按输出长度限定 EA 响应，再计入其余命令、头和对齐。表中是 `kmem:kmalloc` 记录的 `bytes_req`，表示主响应缓冲区的申请字节数。耗时表衡量端到端扫描，两张表的百分比含义不同。本用例仅验证 Linux CIFS 发起的复合请求，未测独立 QUERY_INFO 的耗时。
 
 ## 怎样核验单一变量
 
-- `git diff` 只有 `fs/smb/server/smb2pdu.c` 改变。两次编译均通过。两台虚拟机每版均重启，`uname -r` 为 `7.4.0-rc6+`。两版的 `.config`、`bzImage`、`cifs.ko` 及运行中的内核 notes 摘要相同。两版的 `ksmbd.ko` 不同，加载的模块 Build ID 与各自构建产物匹配。见[目标版构建](results/target-build.log)和[父提交构建](results/parent-build.log)。
-- 两版复用同一个 ext4 测试卷、相同的 inode、扩展属性和 ksmbd 配置。服务端校验见[目标版](results/target-verify.log)和[父提交](results/parent-verify.log)。脚本、工具版本、实际挂载选项和计数见[目标版计时](results/target-bench.log)和[父提交计时](results/parent-bench.log)。[短扫描预检](results/target-pilot.log)只用于选取工作量，正式对比前已重启两台机器。
+- `git diff` 只有 `fs/smb/server/smb2pdu.c` 改变。两次编译均通过。两台虚拟机每版均重启，`uname -r` 为 `7.4.0-rc6+`。两版的 `.config`、`bzImage`、`cifs.ko` 及运行中的内核 notes 摘要相同。两版的 `ksmbd.ko` 不同，加载的模块 Build ID 与各自构建产物匹配。
+- 两版复用同一个 ext4 测试卷、相同的 inode、扩展属性和 ksmbd 配置。短扫描预检只用于选取工作量，正式对比前已重启两台机器。
 - 每版服务端统计窗口涵盖挂载、预热、计时和卸载，均增加 2,688,018 次 QUERY_INFO。`error/other` 各增加 1,344,004 次。无用户属性时，`smb2_get_ea()` 返回 `STATUS_NO_EAS_ON_FILE`，客户端列举属性时将 `-ENODATA` 转为空列表。每版恰有 1,344,000 次这类请求，另 4 次与仅挂载和卸载的对照一致。每个跟踪窗口中 4 个无属性文件对应 4 次 `error/other`。每版 840 次 `warning` 与 840 次目录扫描结束的 `STATUS_NO_MORE_FILES` 数量相符。
-- 两版固定顺序，各启动一次进行正式测试。宿主机负载和虚拟机调度仍可能影响绝对耗时。时钟源均为 `kvm-clock`。[目标版服务端](results/target-server-dmesg.log)在计时期间、[目标版客户端](results/target-client-dmesg.log)在计时后的跟踪挂载期间各出现一次时钟看门狗读取超时，所有样本均保留。QEMU 关机时报告 `qemu-ifdown` 返回 256，启动后两版地址、挂载和请求核验均通过。
+- 两版固定顺序，各启动一次进行正式测试。宿主机负载和虚拟机调度仍可能影响绝对耗时。时钟源均为 `kvm-clock`。目标版服务端在计时期间、目标版客户端在计时后的跟踪挂载期间各出现一次时钟看门狗读取超时，所有样本均保留。QEMU 关机时报告 `qemu-ifdown` 返回 256，启动后两版地址、挂载和请求核验均通过。
 
-在本目录复算时执行以下命令。`samples.tsv` 第 0 轮为预热，第 1～5 轮计入统计。
+复测后，在工作目录执行以下命令复算。`samples.tsv` 第 0 轮为预热，第 1～5 轮计入统计。
 
 ```bash
 cd results
 bash ../verify.sh && bash ../check-trace.sh && bash ../summarize.sh
 ```
 
-已卸载 CIFS、[删除本次测试树](results/cleanup.log)、停止 ksmbd、卸载测试卷并关闭两台虚拟机。源码已恢复到原分支 `for-ai`，构建目录保留父提交产物。
+已卸载 CIFS、删除本次测试树、停止 ksmbd、卸载测试卷并关闭两台虚拟机。源码已恢复到原分支，构建目录保留父提交产物。

@@ -1,24 +1,24 @@
 # SMB 服务端优化补丁与测试目录
 
-按补丁的完整 Subject 查找测试目录。点击目录名可查看测试结果和复测步骤。
+按补丁的完整 Subject 查找测试目录。点击目录名查看测试脚本，点击 Subject 查看对应的 `README.md`。复测前先在构建终端设置[路径变量](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/common/methods.md#路径变量)。
 
 | 测试目录 | Subject |
 | --- | --- |
-| [`unsupported-query-info-reply`](unsupported-query-info-reply/README.md) | `smb/server: shrink compound replies for unsupported QUERY_INFO classes` |
-| [`five-command-reply`](five-command-reply/README.md) | `smb/server: size five-command compounds for reparse point queries` |
-| [`unsupported-fsctl-reply`](unsupported-fsctl-reply/README.md) | `smb/server: use small error replies for unsupported FSCTLs` |
-| [`fixed-compound-reply`](fixed-compound-reply/README.md) | `smb/server: reserve small buffers for fixed-size replies in compounds` |
-| [`compound-security-reply`](compound-security-reply/README.md) | `smb/server: bound compound replies for security queries` |
-| [`normalized-name-reply`](normalized-name-reply/README.md) | `smb/server: bound normalized name replies by OutputBufferLength` |
-| [`short-name-reply`](short-name-reply/README.md) | `smb/server: use small compound replies for short name queries` |
-| [`fixed-query-info-reply`](fixed-query-info-reply/README.md) | `smb/server: bound compound replies for fixed-size QUERY_INFO classes` |
-| [`ea-reply`](ea-reply/README.md) | `smb/server: bound extended attribute replies by OutputBufferLength` |
-| [`ioctl-reply`](ioctl-reply/README.md) | `smb/server: bound variable IOCTL replies by MaxOutputResponse` |
-| [`compound-write-reply`](compound-write-reply/README.md) | `smb/server: bound compound reply space for writes` |
-| [`compound-read-reply`](compound-read-reply/README.md) | `smb/server: bound compound reply space for short reads` |
-| [`stream-reply`](stream-reply/README.md) | `smb/server: limit stream information replies to the requested length` |
-| [`fsctl-reply`](fsctl-reply/README.md) | `smb/server: use small reply buffers for fixed-size FSCTLs` |
-| [`security-reply`](security-reply/README.md) | `smb/server: use a small reply buffer for standalone security queries` |
-| [`dir-reply`](dir-reply/README.md) | `smb/server: size directory replies by the requested output length` |
+| [`unsupported-query-info-reply`](https://github.com/chenxiaosonggithub/tmp/tree/master/gnu-linux/smb/test/optimization/unsupported-query-info-reply) | [`smb/server: shrink compound replies for unsupported QUERY_INFO classes`](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/unsupported-query-info-reply/README.md) |
+| [`five-command-reply`](https://github.com/chenxiaosonggithub/tmp/tree/master/gnu-linux/smb/test/optimization/five-command-reply) | [`smb/server: size five-command compounds for reparse point queries`](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/five-command-reply/README.md) |
+| [`unsupported-fsctl-reply`](https://github.com/chenxiaosonggithub/tmp/tree/master/gnu-linux/smb/test/optimization/unsupported-fsctl-reply) | [`smb/server: use small error replies for unsupported FSCTLs`](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/unsupported-fsctl-reply/README.md) |
+| [`fixed-compound-reply`](https://github.com/chenxiaosonggithub/tmp/tree/master/gnu-linux/smb/test/optimization/fixed-compound-reply) | [`smb/server: reserve small buffers for fixed-size replies in compounds`](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/fixed-compound-reply/README.md) |
+| [`compound-security-reply`](https://github.com/chenxiaosonggithub/tmp/tree/master/gnu-linux/smb/test/optimization/compound-security-reply) | [`smb/server: bound compound replies for security queries`](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/compound-security-reply/README.md) |
+| [`normalized-name-reply`](https://github.com/chenxiaosonggithub/tmp/tree/master/gnu-linux/smb/test/optimization/normalized-name-reply) | [`smb/server: bound normalized name replies by OutputBufferLength`](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/normalized-name-reply/README.md) |
+| [`short-name-reply`](https://github.com/chenxiaosonggithub/tmp/tree/master/gnu-linux/smb/test/optimization/short-name-reply) | [`smb/server: use small compound replies for short name queries`](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/short-name-reply/README.md) |
+| [`fixed-query-info-reply`](https://github.com/chenxiaosonggithub/tmp/tree/master/gnu-linux/smb/test/optimization/fixed-query-info-reply) | [`smb/server: bound compound replies for fixed-size QUERY_INFO classes`](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/fixed-query-info-reply/README.md) |
+| [`ea-reply`](https://github.com/chenxiaosonggithub/tmp/tree/master/gnu-linux/smb/test/optimization/ea-reply) | [`smb/server: bound extended attribute replies by OutputBufferLength`](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/ea-reply/README.md) |
+| [`ioctl-reply`](https://github.com/chenxiaosonggithub/tmp/tree/master/gnu-linux/smb/test/optimization/ioctl-reply) | [`smb/server: bound variable IOCTL replies by MaxOutputResponse`](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/ioctl-reply/README.md) |
+| [`compound-write-reply`](https://github.com/chenxiaosonggithub/tmp/tree/master/gnu-linux/smb/test/optimization/compound-write-reply) | [`smb/server: bound compound reply space for writes`](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/compound-write-reply/README.md) |
+| [`compound-read-reply`](https://github.com/chenxiaosonggithub/tmp/tree/master/gnu-linux/smb/test/optimization/compound-read-reply) | [`smb/server: bound compound reply space for short reads`](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/compound-read-reply/README.md) |
+| [`stream-reply`](https://github.com/chenxiaosonggithub/tmp/tree/master/gnu-linux/smb/test/optimization/stream-reply) | [`smb/server: limit stream information replies to the requested length`](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/stream-reply/README.md) |
+| [`fsctl-reply`](https://github.com/chenxiaosonggithub/tmp/tree/master/gnu-linux/smb/test/optimization/fsctl-reply) | [`smb/server: use small reply buffers for fixed-size FSCTLs`](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/fsctl-reply/README.md) |
+| [`security-reply`](https://github.com/chenxiaosonggithub/tmp/tree/master/gnu-linux/smb/test/optimization/security-reply) | [`smb/server: use a small reply buffer for standalone security queries`](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/security-reply/README.md) |
+| [`dir-reply`](https://github.com/chenxiaosonggithub/tmp/tree/master/gnu-linux/smb/test/optimization/dir-reply) | [`smb/server: size directory replies by the requested output length`](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/dir-reply/README.md) |
 
-复合写测试的脚本位于 [`compound-write-reply/libsmb2/`](compound-write-reply/libsmb2/)。
+复合写测试的脚本位于 [`compound-write-reply/libsmb2/`](https://github.com/chenxiaosonggithub/tmp/tree/master/gnu-linux/smb/test/optimization/compound-write-reply/libsmb2)。

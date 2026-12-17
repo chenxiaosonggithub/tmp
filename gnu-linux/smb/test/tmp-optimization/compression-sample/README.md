@@ -1,8 +1,8 @@
 # 11 · 4 MiB 压缩写
 
-**Subject** `cifs: size the compression sample buffer for alternate blocks` · [补丁索引](../README.md)
+**Subject** `cifs: size the compression sample buffer for alternate blocks` · [补丁索引](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/README.md)
 
-[复测步骤](methods.md) · [配置](case.conf) · [客户端](client.sh) · [服务端](server.sh) · [测试程序](compress.c) · [汇总脚本](summarize.py) · [全部用例](../../optimization/common/README.md)
+[复测步骤](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/compression-sample/methods.md) · [配置](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/compression-sample/case.conf) · [客户端](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/compression-sample/client.sh) · [服务端](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/compression-sample/server.sh) · [测试程序](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/compression-sample/compress.c) · [汇总脚本](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/compression-sample/summarize.py) · [全部用例](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/common/README.md)
 
 每轮 N = 2,900 次。在同一位置直接写 4 MiB 的 00 至 ff 重复串，核对 LZ77 协商、N 次 WRITE、4 MiB × N 逻辑写入量及网卡发送量。
 
@@ -28,7 +28,7 @@
 
 CIFS 写入 4 MiB，压缩采样缓冲。本例指定的单块缓冲区从 **4,194,304 B 降至 2,097,152 B**，少申请 2,097,152 B（50.00%）。`fs/smb/client/compress.c:164` 起，每隔一个完整 2 KiB 块采一个。写入长度 L 时，新容量为 `min(4 MiB, 2048 × ceil(floor(L / 2048) / 2))`，并将 `kvzalloc` 换成 `kvmalloc`。
 
-仅采样区减半，后续压缩仍需其他缓冲。L 达 8 MiB 时新旧采样区均为 4 MiB。该项用源码及局部采样测试核对。 [内存统计口径](../../optimization/common/memory.md)
+仅采样区减半，后续压缩仍需其他缓冲。L 达 8 MiB 时新旧采样区均为 4 MiB。该项用源码及局部采样测试核对。 [内存统计口径](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/common/memory.md)
 
 ## 测试范围
 

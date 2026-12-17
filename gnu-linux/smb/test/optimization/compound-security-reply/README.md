@@ -1,8 +1,8 @@
 # 03 · 安全描述符查询
 
-**Subject** `smb/server: bound compound replies for security queries` · [补丁索引](../README.md)
+**Subject** `smb/server: bound compound replies for security queries` · [补丁索引](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/README.md)
 
-[复测步骤](methods.md) · [配置](case.conf) · [客户端](client.sh) · [服务端](server.sh) · [测试程序](query.c) · [汇总脚本](summarize.py) · [全部用例](../common/README.md)
+[复测步骤](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/compound-security-reply/methods.md) · [配置](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/compound-security-reply/case.conf) · [客户端](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/compound-security-reply/client.sh) · [服务端](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/compound-security-reply/server.sh) · [测试程序](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/compound-security-reply/query.c) · [汇总脚本](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/compound-security-reply/summarize.py) · [全部用例](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/common/README.md)
 
 每轮 N = 155,000 次。类型 3，附加信息 7，输出上限 16 KiB，检查 owner、group、DACL 的偏移和返回字节。
 
@@ -28,7 +28,7 @@
 
 安全描述符，含 DACL，上限 16 KiB。复合请求的主响应缓冲区从 **4,194,756 B 降至 17,476 B**，少申请 4,177,280 B（99.58%）。16 KiB 上限、含 DACL 且后接 CLOSE 时为 `1,020 + 72 + 16,384 = 17,476`。
 
-描述符本身单独分配。安全查询位于末项时无需为下一个头预留描述符长度，CREATE + 安全查询仅需 1,020 B。 [内存统计口径](../common/memory.md)
+描述符本身单独分配。安全查询位于末项时无需为下一个头预留描述符长度，CREATE + 安全查询仅需 1,020 B。 [内存统计口径](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/common/memory.md)
 
 ## 测试范围
 

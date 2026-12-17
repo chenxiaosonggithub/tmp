@@ -1,8 +1,8 @@
 # 02 · 规范化名称查询
 
-**Subject** `smb/server: bound normalized name replies by OutputBufferLength` · [补丁索引](../README.md)
+**Subject** `smb/server: bound normalized name replies by OutputBufferLength` · [补丁索引](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/README.md)
 
-[复测步骤](methods.md) · [配置](case.conf) · [客户端](client.sh) · [服务端](server.sh) · [测试程序](query.c) · [汇总脚本](summarize.py) · [全部用例](../common/README.md)
+[复测步骤](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/normalized-name-reply/methods.md) · [配置](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/normalized-name-reply/case.conf) · [客户端](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/normalized-name-reply/client.sh) · [服务端](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/normalized-name-reply/server.sh) · [测试程序](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/normalized-name-reply/query.c) · [汇总脚本](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/normalized-name-reply/summarize.py) · [全部用例](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/common/README.md)
 
 每轮 N = 160,000 次。类型 1、类 48、上限 128，核对规范化文件名和 UTF-16 长度。
 
@@ -28,7 +28,7 @@
 
 规范化名称，上限 128 B。复合请求的主响应缓冲区从 **4,194,756 B 降至 1,468 B**，少申请 4,193,288 B（99.97%）。中间项按 `72 + min(输出上限, 事务上限)` 计，再应用小响应下限和对齐。128 B 输出上限落到 448 B。
 
-若输出上限为 16 KiB，整条链为 17,476 B。独立规范化名称查询的主缓冲由 4,194,752 B 降至 448 B。 [内存统计口径](../common/memory.md)
+若输出上限为 16 KiB，整条链为 17,476 B。独立规范化名称查询的主缓冲由 4,194,752 B 降至 448 B。 [内存统计口径](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/common/memory.md)
 
 ## 测试范围
 

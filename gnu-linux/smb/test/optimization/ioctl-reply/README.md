@@ -1,10 +1,10 @@
 # ksmbd 按 MaxOutputResponse 分配 IOCTL 响应的耗时对比
 
-**Subject** `smb/server: bound variable IOCTL replies by MaxOutputResponse` · [补丁索引](../README.md)
+**Subject** `smb/server: bound variable IOCTL replies by MaxOutputResponse` · [补丁索引](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/README.md)
 
 在本次两台 Fedora QEMU 虚拟机上，该补丁使 **SEEK_DATA 和 SEEK_HOLE 成对查询的中位耗时降低约 32%，FIEMAP 降低 52%～56%**。两种 SMB 3.1.1 挂载下，每组目标版最慢的一轮都快于对应父提交最快的一轮。
 
-[完整 Shell 步骤](methods.md) · [客户端脚本](client.sh) · [逐轮数据](results/samples.tsv) · [hyperfine 原始数据](results/hyperfine.json) · [汇总表](results/summary.tsv) · [构建和计数核验](results/verification.log)
+[完整 Shell 步骤](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/ioctl-reply/methods.md) · [客户端脚本](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/ioctl-reply/client.sh)
 
 ## 每轮节省多少时间
 
@@ -28,14 +28,14 @@
 
 ## 怎样测
 
-smb client（192.168.53.108）挂载 smb server（192.168.53.107）的 ksmbd 共享 `//192.168.53.107/test`。两版均先挂载 `nounix`，后挂载 `posix`，其余选项为 `username=root,vers=3.1.1,nohandlecache,closetimeo=0`。两版的实际挂载选项逐项相同，见[目标版日志](results/target-bench.log)和[父提交日志](results/parent-bench.log)。
+smb client（192.168.53.108）挂载 smb server（192.168.53.107）的 ksmbd 共享 `//192.168.53.107/test`。两版均先挂载 `nounix`，后挂载 `posix`，其余选项为 `username=root,vers=3.1.1,nohandlecache,closetimeo=0`。两版的实际挂载选项逐项相同。
 
 每次使用同一个 3 MiB 文件。首尾各 1 MiB 是空洞，中间 1 MiB 是数据。两版复用同一个 ext4 卷和 inode 139266，内容 SHA-256 相同。`filefrag -v` 均只报告一个数据区间。每轮启动一个只读的 xfs_io，从客户端 tmpfs 读取预先生成的命令列表。hyperfine 记录整个进程耗时，输出也写入 tmpfs，计时结束后用 cmp 逐字节核对。
 
 - **seek** 用 `seek -d 0`。xfs_io 6.5.0 会先调用 `SEEK_DATA(0)` 返回 1 MiB，再调用 `SEEK_HOLE(1 MiB)` 返回 2 MiB。第二次调用不会打印在命令输出中，已用系统调用跟踪核实。每轮 75,000 次 IOCTL，还伴随约 75,000 次 QUERY_INFO，耗时包含对文件属性的重验。
 - **FIEMAP** 用 `fiemap -n 8 0 3m`。每轮 135,000 次 IOCTL，只伴随 3 次 QUERY_INFO。范围查询在这组操作中占比更高，观察到的耗时降幅也更大。若只选一个用例复测，建议优先测这一组。
 
-先准备两版内核和服务端，再在客户端的独立工作目录运行下列命令。首次新建文件，重启后父提交复用。完整的构建、启动、跟踪和清理顺序见[复测步骤](methods.md)。
+先准备两版内核和服务端，再在客户端的独立工作目录运行下列命令。首次新建文件，重启后父提交复用。完整的构建、启动、跟踪和清理顺序见[复测步骤](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/ioctl-reply/methods.md)。
 
 ```bash
 set -o pipefail
@@ -66,15 +66,15 @@ bash client.sh "$server" "$v" bench 2>&1 | tee "$v-bench.log"
 
 ## 复算和环境记录
 
-在本目录运行以下命令，复核耗时及 4 个跟踪窗口。逐轮表的第 0 轮是预热，统计只取第 1～5 轮。
+若已将两版的汇总数据和跟踪日志放入 `results/`，可执行以下命令复核耗时及 4 个跟踪窗口。逐轮表的第 0 轮是预热，统计只取第 1～5 轮。
 
 ```bash
 cd results
 bash ../summarize.sh && bash ../check-trace.sh
 ```
 
-两版均通过内核和模块编译、安装检查。两台虚拟机每版均重启，`uname -r` 均为 `7.4.0-rc6+`。两版构建配置、bzImage 和 cifs.ko 的 SHA-256 一致，运行时 ksmbd Build ID 分别与构建产物匹配，见[核验记录](results/verification.log)。
+两版均通过内核和模块编译、安装检查。两台虚拟机每版均重启，`uname -r` 均为 `7.4.0-rc6+`。两版构建配置、bzImage 和 cifs.ko 的 SHA-256 一致，运行时 ksmbd Build ID 分别与构建产物匹配。
 
 两版各启动一次，顺序固定。调度和缓存状态可能影响绝对耗时。时钟源均为 kvm-clock。两版服务端在计时前、目标版客户端在首轮预热期间各出现一次时钟看门狗超时，正式轮次未发现同类提示。关机时 QEMU 报告 qemu-ifdown 返回 256，重启后地址、挂载、数据和计数均通过检查。
 
-测试完成后已删除共享中的测试数据、卸载 CIFS 和测试卷、停止 ksmbd 并恢复源码到原分支 `for-ai`。两台虚拟机及构建产物仍对应父提交。
+测试完成后已删除共享中的测试数据、卸载 CIFS 和测试卷、停止 ksmbd 并恢复源码到原分支。两台虚拟机及构建产物仍对应父提交。

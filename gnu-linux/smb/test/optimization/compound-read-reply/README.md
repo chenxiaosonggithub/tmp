@@ -1,6 +1,6 @@
 # ksmbd 短读复合请求的 readlink 性能复测
 
-**Subject** `smb/server: bound compound reply space for short reads` · [补丁索引](../README.md)
+**Subject** `smb/server: bound compound reply space for short reads` · [补丁索引](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/README.md)
 
 使用两台 Fedora 40 x86_64 QEMU 虚拟机和 ksmbd 的 SMB 3.1.1 共享。先测目标提交，再测父提交。下表只包含本次 40 个新样本。
 
@@ -43,7 +43,7 @@
 
 - 两版均通过内核及模块编译和安装检查。两个版本的 .config、bzImage、cifs.ko 和 ksmbd 配置的 SHA-256 相同。两台虚拟机每版均重新启动，均为 `7.4.0-rc6+`，实际加载的 ksmbd Build ID 各自匹配对应构建。
 - 使用 `//192.168.53.107/test`，按顺序测量 `nounix` 和 `posix`。其余选项为 `vers=3.1.1,username=root,mfsymlinks,nohandlecache,actimeo=0`，以 findmnt 输出逐项核验。客户端在两种挂载下均逐一校验 5000 个链接解析为 `target`，抽样捕获 1067 字节的复合读取。
-- 重启后服务端设备枚举顺序变化。原卷由 /dev/sda 变成 /dev/sdb，两个版本的测试卷 UUID 都为 `159fd87e-6ac3-4d44-b803-3345f43a6f15`，文件内容经 SHA-256 复核一致。见[父提交设备映射](parent-disk-map.log)和[实际挂载卷](parent-volume.log)。
+- 重启后服务端设备枚举顺序变化。原卷由 /dev/sda 变成 /dev/sdb，两个版本的测试卷 UUID 都为 `159fd87e-6ac3-4d44-b803-3345f43a6f15`，文件内容经 SHA-256 复核一致。
 - 每组含预热新增 660000 次 SMB READ，四组均无失败。计时包含一次 xargs 和 12 个 readlink 进程的开销。试跑、预热和跟踪均未计入正式样本。
 
 | 核验项 | 目标版 | 父提交 |
@@ -54,17 +54,12 @@
 
 ## 计时外验证和测试范围
 
-两种挂载各读取 10 个 MF 链接时，服务端观察到短读复合响应各 10 次申请，单次大小从父提交的 4,194,756 字节降至目标版的 2,172 字节。其余申请序列一致。普通空文件的 stat 对照未出现这两种大小。此处记录的是申请大小，不能直接换算成常驻内存或网络传输量。详见[父提交记录](parent-alloc-server.log)和[目标版记录](target-alloc-server.log)。
+两种挂载各读取 10 个 MF 链接时，服务端观察到短读复合响应各 10 次申请，单次大小从父提交的 4,194,756 字节降至目标版的 2,172 字节。其余申请序列一致。普通空文件的 stat 对照未出现这两种大小。此处记录的是申请大小，不能直接换算成常驻内存或网络传输量。
 
 两组各 10 轮的目标版最慢样本都快于对应父提交的最快样本。两个版本各启动一次，测量顺序固定。结果适用于本次 MF 符号链接工作负载，虚拟机调度及宿主负载会影响绝对耗时。
 
 目标版两台虚拟机在启动约 1.2 秒时各出现一次时钟看门狗超时，正式计时期间未再观察到此类信息。四次启动均使用 kvm-clock。切换版本时 QEMU 退出提示 qemu-ifdown 返回 256，重启后两台虚拟机的地址、共享挂载和 SMB READ 计数均通过核验。
 
-已移除测试文件、卸载 CIFS 和测试卷、停止 ksmbd。源码已恢复到原分支 `for-ai`，构建产物和仍在运行的两台虚拟机对应父提交。未改动提交信息。
+已移除测试文件、卸载 CIFS 和测试卷、停止 ksmbd。源码已恢复到原分支，构建产物和仍在运行的两台虚拟机对应父提交。未改动提交信息。
 
-[复现步骤](methods.md) · [核验日志](verification.log) · [40 轮原始数据](samples.csv) · [统计汇总](summary.csv)
-
-| hyperfine 原始结果 | 非 POSIX | POSIX |
-| --- | --- | --- |
-| 父提交 | [JSON](parent-bench-nounix.json) | [JSON](parent-bench-posix.json) |
-| 目标版 | [JSON](target-bench-nounix.json) | [JSON](target-bench-posix.json) |
+[复现步骤](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/compound-read-reply/methods.md)

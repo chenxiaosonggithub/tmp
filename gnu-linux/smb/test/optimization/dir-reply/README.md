@@ -1,6 +1,6 @@
 # ksmbd 目录遍历性能复测
 
-**Subject** `smb/server: size directory replies by the requested output length` · [补丁索引](../README.md)
+**Subject** `smb/server: size directory replies by the requested output length` · [补丁索引](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/README.md)
 
 与父提交相比，该补丁在两种挂载方式下均缩短了遍历时间。小目录组的中位耗时下降 50.72% 和 52.65%，大目录组下降 24.68% 和 26.47%。
 
@@ -43,12 +43,12 @@
 
 本轮没有复现之前大目录耗时上升的现象。两次测试使用的补丁具有相同的稳定补丁 ID，但父提交不同，SMB 客户端和服务端的其他代码也有差异。两次实验的内核配置、批次长度、测试顺序和文件系统准备方式均有变化，无法将之前的耗时上升归因于某一项变化。每个版本只测了一次启动，虚拟机调度和运行时段仍可能影响幅度。
 
-本报告只统计上述 40 批。之前为选择批次大小而参考的短测数据未并入本次结果。[`config-diff.txt`](config-diff.txt) 记录了两次实验的内核配置差异。本次测试的两个版本使用相同的内核配置。
+本报告只统计上述 40 批。之前为选择批次大小而参考的短测数据未并入本次结果。[`config-diff.txt`](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/dir-reply/config-diff.txt) 记录了两次实验的内核配置差异。本次测试的两个版本使用相同的内核配置。
 
 ## 方法与核对
 
 - 依次编译目标提交和父提交，分别重新启动两台 Fedora 40 x86_64 QEMU 虚拟机。每台 4 vCPU。
-- 两版都使用 `bash ../x86_64-build.sh all`，olddefconfig、bzImage、modules、modules_install 均通过，退出码为 0。两台运行的内核均为 `7.4.0-rc6+ #4 SMP PREEMPT_DYNAMIC`。构建配置与两台机器解压后的 `/proc/config.gz` 一致。改动仅涉及服务端模块，核对加载模块的 `srcversion` 以区分版本。
+- 两版的内核及模块均编译、安装成功。两台运行的内核均为 `7.4.0-rc6+ #4 SMP PREEMPT_DYNAMIC`。构建配置与两台机器解压后的 `/proc/config.gz` 一致。改动仅涉及服务端模块，核对加载模块的 `srcversion` 以区分版本。
 - smb server 使用 ksmbd，地址 `192.168.53.107`，共享 `test` 指向 ext4 上的 `/tmp/s_test`。两次均从虚拟机的启动脚本中临时过滤掉 `mkfs.ext4` 两行，复用现有的测试文件系统。没有修改启动脚本和共享配置。两版使用同一批目录和文件，在每次挂载前后核对目录树中路径名、大小、inode 的排序清单。
 - smb client 的地址为 `192.168.53.108`。两次均在开机约 60 秒时开始，先挂载 `vers=3.1.1,nounix,nohandlecache,username=root`，卸载后改用 `posix`。用 `findmnt` 检查实际选项。
 - 小目录为 2,000 个子目录，每个有 1 个空文件。大目录含 10,000 个空文件。每种挂载先各预热 1 次并核对路径数，含起点分别为 4,001 和 10,001。随后小目录和大目录交替，各计时 5 批。不清空缓存。
@@ -71,7 +71,7 @@
 
 - 两轮挂载与卸载都成功。切换虚拟机时 QEMU 报告 `/etc/qemu-ifdown` 状态 256，之后网络和 SMB 挂载正常。服务端初始化时提示 SELinux 未开启、`smbd.service` 未加载，实际使用的 ksmbd 正常监听。
 - 目标版两台虚拟机在开机约 374.7 秒时出现一次 clocksource watchdog 读取超时。最后一批在开机约 353 秒时已结束。计时期间没有观察到时钟切换、内核告警或 SMB 错误。
-- 原始 CSV 的 SHA-256 已与客户端校验一致。测试目录和客户端临时文件已清理，原分支 `for-ai` 与 HEAD 已恢复，工作区干净。构建产物及保留运行的虚拟机对应父提交。
+- 原始 CSV 的 SHA-256 已与客户端校验一致。测试目录和客户端临时文件已清理，原分支与 HEAD 已恢复，工作区干净。构建产物及保留运行的虚拟机对应父提交。
 
 ## 如何复跑
 

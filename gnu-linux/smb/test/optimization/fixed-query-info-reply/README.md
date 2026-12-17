@@ -1,10 +1,10 @@
 # ksmbd 缩小复合请求中定长 QUERY_INFO 响应缓冲区的耗时对比
 
-**Subject** `smb/server: bound compound replies for fixed-size QUERY_INFO classes` · [补丁索引](../README.md)
+**Subject** `smb/server: bound compound replies for fixed-size QUERY_INFO classes` · [补丁索引](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/README.md)
 
 在本次两台 Fedora QEMU 虚拟机上，该补丁使 120,000 次定长复合查询的**中位耗时降低 53.44%～61.20%，每轮节省 18.352～22.274 秒**。四组中，目标版最慢的一轮都快于对应父提交最快的一轮。
 
-[完整复测步骤](methods.md) · [客户端](client.sh) · [服务端](server.sh) · [逐轮数据](results/samples.tsv) · [hyperfine 数据](results/hyperfine.json) · [汇总表](results/summary.tsv) · [核验记录](results/verification.log)
+[完整复测步骤](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/fixed-query-info-reply/methods.md) · [客户端](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/fixed-query-info-reply/client.sh) · [服务端](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/fixed-query-info-reply/server.sh)
 
 ## 每轮节省多少时间
 
@@ -21,7 +21,7 @@
 
 ## 如何命中这两个分支
 
-补丁在 `fs/smb/server/smb2pdu.c` 的 `smb2_query_info_rsp_bound()` 里为两类定长响应给出上界。这里各选一项，对应补丁说明中的 `smbinfo filefsfullsizeinfo` 和 `smbinfo filebasicinfo`。客户端没有安装 `smbinfo`，计时使用 [query.c](query.c) 直接循环调用 `CIFS_QUERY_INFO`，避免每次查询都启动一个进程。
+补丁在 `fs/smb/server/smb2pdu.c` 的 `smb2_query_info_rsp_bound()` 里为两类定长响应给出上界。这里各选一项，对应补丁说明中的 `smbinfo filefsfullsizeinfo` 和 `smbinfo filebasicinfo`。客户端没有安装 `smbinfo`，计时使用 [query.c](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/fixed-query-info-reply/query.c) 直接循环调用 `CIFS_QUERY_INFO`，避免每次查询都启动一个进程。
 
 | 用例 | SMB 信息类 | 返回长度 | 结果校验 |
 | --- | --- | ---: | --- |
@@ -32,10 +32,10 @@ Linux CIFS 的 `smb2_ioctl_query_info()` 每次发送一个 `CREATE / QUERY_INFO
 
 ## 如何控制变量
 
-- 先测目标版，再测父提交。两版仅 `fs/smb/server/smb2pdu.c` 有源码差异。两台 Fedora QEMU 虚拟机每版均重新启动，内核版本均为 `7.4.0-rc6+`，时钟源为 `kvm-clock`。核对 [目标版构建](results/target-build.log) 与 [父提交构建](results/parent-build.log)。两版的 `.config`、`bzImage`、`cifs.ko` 和内核 notes 摘要相同。`ksmbd.ko` 不同，加载的模块 Build ID 分别匹配各自的构建产物。
+- 先测目标版，再测父提交。两版仅 `fs/smb/server/smb2pdu.c` 有源码差异。两台 Fedora QEMU 虚拟机每版均重新启动，内核版本均为 `7.4.0-rc6+`，时钟源为 `kvm-clock`。两版的 `.config`、`bzImage`、`cifs.ko` 和内核 notes 摘要相同。`ksmbd.ko` 不同，加载的模块 Build ID 分别匹配各自的构建产物。
 - smb client（192.168.53.108）挂载 smb server（192.168.53.107）的 ksmbd 共享 `//192.168.53.107/test`。两版都先测 `nounix`，后测 `posix`。其他挂载选项均为 `username=root,vers=3.1.1,actimeo=3600,nohandlecache,closetimeo=0`。同一挂载方式下的实际选项、计时工具和测试程序摘要一致。
-- [目标版服务端](results/target-verify.log)和[父提交服务端](results/parent-verify.log)使用同一个 ext4 测试卷和空文件（inode 16385），ksmbd 配置未修改。文件系统共 1,268,648 个分配单元，调用者可用 1,198,690 个，实际可用 1,268,322 个，每个 4,096 字节。两版的查询结果逐字节相同，与服务端容量及文件时间相符。
-- [目标版计时](results/target-bench.log)和[父提交计时](results/parent-bench.log)都在每组第 0 轮完整预热后取第 1～5 轮。每轮 hyperfine 测量单个客户端进程，包含 120,000 次同步往返和返回内容校验。挂载、编译、打开文件描述符、读取计数和跟踪在计时外。每版只进行一次正式启动，固定顺序及宿主机调度可能影响绝对耗时。这组数据只适用于上述两种复合查询。
+- 两版服务端使用同一个 ext4 测试卷和空文件（inode 16385），ksmbd 配置未修改。文件系统共 1,268,648 个分配单元，调用者可用 1,198,690 个，实际可用 1,268,322 个，每个 4,096 字节。两版的查询结果逐字节相同，与服务端容量及文件时间相符。
+- 两版都在每组第 0 轮完整预热后取第 1～5 轮。每轮 hyperfine 测量单个客户端进程，包含 120,000 次同步往返和返回内容校验。挂载、编译、打开文件描述符、读取计数和跟踪在计时外。每版只进行一次正式启动，固定顺序及宿主机调度可能影响绝对耗时。这组数据只适用于上述两种复合查询。
 
 ## 分配量与请求数核验
 
@@ -43,19 +43,19 @@ Linux CIFS 的 `smb2_ioctl_query_info()` 每次发送一个 `CREATE / QUERY_INFO
 
 | 挂载 | 父提交每次申请 | 目标版每次申请 | 申请量降幅 |
 | --- | ---: | ---: | ---: |
-| 非 POSIX | [4,194,756 B](results/parent-nounix-trace.log) | [1,468 B](results/target-nounix-trace.log) | 99.965% |
-| POSIX | [4,194,756 B](results/parent-posix-trace.log) | [1,468 B](results/target-posix-trace.log) | 99.965% |
+| 非 POSIX | 4,194,756 B | 1,468 B | 99.965% |
+| POSIX | 4,194,756 B | 1,468 B | 99.965% |
 
 表中是 `kmem:kmalloc` 的 `bytes_req`，表示主响应缓冲区的单次申请字节数。父提交按 4 MiB 的事务上限回退，目标版为这两个定长信息类使用小缓冲区上界。实际返回的查询数据仍为 32 和 40 字节。申请量降幅和端到端耗时降幅是两个不同指标。
 
-两版共计 48 轮，每轮 `CREATE`、`QUERY_INFO`、`CLOSE` 各增加 120,000 次，三类命令失败和重连增量都为 0。每版服务端计数窗口含挂载、打开文件、预热、正式计时、关闭文件和卸载。三类命令各增加 2,880,014 次，其中预热和正式轮合计各占 2,880,000 次。服务端 `warning` 增量 0，`error` 增量 4，均归入 `other`。从[目标版对照](results/target-control.log)、[父提交对照](results/parent-control.log)和两版批量测试中分别扣除指定查询后，剩余命令及状态增量完全一致。四个独立跟踪窗口内 `error` 增量均为 0。
+两版共计 48 轮，每轮 `CREATE`、`QUERY_INFO`、`CLOSE` 各增加 120,000 次，三类命令失败和重连增量都为 0。每版服务端计数窗口含挂载、打开文件、预热、正式计时、关闭文件和卸载。三类命令各增加 2,880,014 次，其中预热和正式轮合计各占 2,880,000 次。服务端 `warning` 增量 0，`error` 增量 4，均归入 `other`。从目标版对照、父提交对照和两版批量测试中分别扣除指定查询后，剩余命令及状态增量完全一致。四个独立跟踪窗口内 `error` 增量均为 0。
 
 ## 复算与环境恢复
 
-在本目录执行以下命令，从原始日志重新校验并生成两张 TSV 表和 hyperfine 数据。
+复测后，在工作目录执行以下命令，校验日志并生成两张 TSV 表和 hyperfine 数据。
 
 ```bash
 (cd results && python3 ../summarize.py)
 ```
 
-已卸载 CIFS、[删除测试文件](results/cleanup.log)、停止 ksmbd、卸载 ext4 测试卷并关闭两台虚拟机。源码已恢复到原分支 `for-ai`，构建目录保留父提交产物。QEMU 关机时报告 `qemu-ifdown` 返回 256。正式测试前两版均确认网络和挂载正常，未观察到计时期间重连。
+已卸载 CIFS、删除测试文件、停止 ksmbd、卸载 ext4 测试卷并关闭两台虚拟机。源码已恢复到原分支，构建目录保留父提交产物。QEMU 关机时报告 `qemu-ifdown` 返回 256。正式测试前两版均确认网络和挂载正常，未观察到计时期间重连。

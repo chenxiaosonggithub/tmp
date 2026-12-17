@@ -1,8 +1,8 @@
 # 15 · 取消稀疏标志
 
-**Subject** `ksmbd: defer zero buffer allocation until the first hole` · [补丁索引](../README.md)
+**Subject** `ksmbd: defer zero buffer allocation until the first hole` · [补丁索引](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/README.md)
 
-[复测步骤](methods.md) · [配置](case.conf) · [客户端](client.sh) · [服务端](server.sh) · [测试程序](vfs.c) · [汇总脚本](summarize.py) · [全部用例](../../optimization/common/README.md)
+[复测步骤](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/zero-holes/methods.md) · [配置](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/zero-holes/case.conf) · [客户端](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/zero-holes/client.sh) · [服务端](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/zero-holes/server.sh) · [测试程序](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/zero-holes/vfs.c) · [汇总脚本](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/zero-holes/summarize.py) · [全部用例](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/common/README.md)
 
 每轮 N = 70,000 次。对已分配且无洞的 8 KiB 文件先设置再取消稀疏属性，每次 2 个 FSCTL_SET_SPARSE。用 SEEK_HOLE 和文件摘要复核。
 
@@ -28,7 +28,7 @@
 
 无洞文件取消稀疏标志，清零缓冲。本例指定的单块缓冲区从 **65,536 B 降至 0 B**，少申请 65,536 B（100.00%）。`fs/smb/server/vfs.c:1139`，`ksmbd_vfs_zero_holes()` 发现首个洞才申请 `min(EOF - 首洞起点, 64 KiB)`，后续复用。
 
-仅无洞路径完全省去清零缓冲。计算的是首洞起点至 EOF 的长度，与首洞长度可以不同。 [内存统计口径](../../optimization/common/memory.md)
+仅无洞路径完全省去清零缓冲。计算的是首洞起点至 EOF 的长度，与首洞长度可以不同。 [内存统计口径](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/common/memory.md)
 
 ## 测试范围
 

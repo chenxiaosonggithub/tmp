@@ -1,8 +1,8 @@
 # 10 · 读取扩展属性
 
-**Subject** `ksmbd: read extended attribute values directly into the reply` · [补丁索引](../README.md)
+**Subject** `ksmbd: read extended attribute values directly into the reply` · [补丁索引](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/README.md)
 
-[复测步骤](methods.md) · [配置](case.conf) · [客户端](client.sh) · [服务端](server.sh) · [测试程序](query.c) · [汇总脚本](summarize.py) · [全部用例](../../optimization/common/README.md)
+[复测步骤](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/ea-value/methods.md) · [配置](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/ea-value/case.conf) · [客户端](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/ea-value/client.sh) · [服务端](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/ea-value/server.sh) · [测试程序](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/ea-value/query.c) · [汇总脚本](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/ea-value/summarize.py) · [全部用例](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/common/README.md)
 
 每轮 N = 165,000 次。每次 fgetxattr 读取 user.bench 的 3,072 个 E。检查内容和服务端 QUERY_INFO 请求数。
 
@@ -28,7 +28,7 @@
 
 读 3 KiB 扩展属性，单个值的临时缓冲。本例指定的单块缓冲区从 **3,073 B 降至 0 B**，少申请 3,073 B（100.00%）。`fs/smb/server/smb2pdu.c:7474`，`smb2_get_ea()` 查长度后直接读入回复，省去每个属性值的 `长度 + 1` 字节临时分配及拷贝。
 
-本例两版均有 16,476 B 主响应和属性名列表。多属性依次处理，累计申请量与同时占用量应分开计算。 [内存统计口径](../../optimization/common/memory.md)
+本例两版均有 16,476 B 主响应和属性名列表。多属性依次处理，累计申请量与同时占用量应分开计算。 [内存统计口径](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/common/memory.md)
 
 ## 测试范围
 

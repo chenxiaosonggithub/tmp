@@ -1,12 +1,12 @@
 # ksmbd 独立 FILE_ALL_INFORMATION 响应的耗时对比
 
-**Subject** `ksmbd: use a small buffer for standalone FILE_ALL_INFORMATION` · [补丁索引](../README.md)
+**Subject** `ksmbd: use a small buffer for standalone FILE_ALL_INFORMATION` · [补丁索引](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/README.md)
 
 ## 五轮复测
 
 **本次没有观察到稳定的端到端提速。** 在同次开机只更换 `ksmbd.ko` 的 5 对测试里，每轮查询 20 万次。按每对耗时降幅的中位数，POSIX 和非 POSIX 短名分别慢 0.45% 和 0.23%，长名分别快 2.31% 和 3.35%。分别启动两版内核时，四组中位耗时均增加，增幅 21.41%～36.35%。
 
-[完整报告和复测步骤](five-round-retest/README.md) · [每对两版原值和差值](five-round-retest/results/pairs.tsv) · [分别启动的逐轮数据](five-round-retest/results/samples.tsv)
+[完整报告和复测步骤](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/file-all-info-reply/five-round-retest/README.md)
 
 ## 首次测试
 
@@ -14,7 +14,7 @@
 
 共 56 轮正式计时、16 轮全量预热，单轮 **14.581～19.460 秒**。共执行 14,400,000 次计时查询，每轮固定 200,000 次，保留全部样本。
 
-[完整复测步骤](methods.md) · [客户端](client.sh) · [服务端](server.sh) · [交替测试](paired.sh) · [服务端跟踪](trace-server.sh) · [逐对耗时](results/pairs.tsv) · [分配记录](results/allocations.tsv)
+[完整复测步骤](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/file-all-info-reply/methods.md) · [客户端](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/file-all-info-reply/client.sh) · [服务端](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/file-all-info-reply/server.sh) · [交替测试](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/file-all-info-reply/paired.sh) · [服务端跟踪](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/file-all-info-reply/trace-server.sh)
 
 ## 同次开机只换服务端模块
 
@@ -38,8 +38,6 @@
 
 非 POSIX 长名第 2 对中，父提交用了 15.595 秒，目标版用了 19.460 秒。两轮的返回值、命令数和模块均通过核验。该组耗时变化方向不一致，不能认定有稳定提速。
 
-[含预热的逐轮数据](results/paired-samples.tsv) · [每对两版原值、差值与降幅](results/pairs.tsv) · [中位数和均值汇总](results/paired-summary.tsv) · [配对核验](results/paired-verification.log)
-
 ## 两版分别编译并重启
 
 先测目标版，再测父提交。每版每组预热 1 轮、正式计时 3 轮。下表用父提交中位数为基线，两版分别取中位数后再相减。四组均为耗时增加，表头按增加量列出，原始汇总中的节省值为负。
@@ -51,22 +49,19 @@
 | 非 POSIX | 64 B | 16.525 s | 17.560 s | 1.035 s | 6.26% |
 | 非 POSIX | 200 B | 15.240 s | 15.997 s | 0.757 s | 4.97% |
 
-两次启动先后顺序固定，虚拟机调度和网络等待都计入耗时。[目标版客户端](results/target-client-kernel.log)在开机后 2.254 秒、[父提交客户端](results/parent-client-clock.log)在 96.464 秒、[父提交服务端](results/parent-server-clock.log)在 237.093 秒各记录一次 `Watchdog remote CPU … read timed out`。两版分别在开机约 90、94 秒后开始预热。父提交客户端的提示出现在预热期间，服务端的提示在测试期间。两端仍使用 `kvm-clock`，[交替测试客户端](results/paired-client-clock.log)和[服务端](results/paired-server-clock.log)未新增同类提示。无法据此量化调度对耗时的影响。两组实验单独报告。
-
-[目标版原始日志](results/target-bench.log) · [父提交原始日志](results/parent-bench.log) · [逐轮时间与计数](results/samples.tsv) · [hyperfine 数据](results/hyperfine.json) · [汇总](results/summary.tsv) · [核验](results/verification.log)
+两次启动先后顺序固定，虚拟机调度和网络等待都计入耗时。目标版客户端在开机后 2.254 秒、父提交客户端在 96.464 秒、父提交服务端在 237.093 秒各记录一次 `Watchdog remote CPU … read timed out`。两版分别在开机约 90、94 秒后开始预热。父提交客户端的提示出现在预热期间，服务端的提示在测试期间。两端仍使用 `kvm-clock`，交替测试期间客户端和服务端均未新增同类提示。无法据此量化调度对耗时的影响。两组实验单独报告。
 
 ## 为什么用 lseek
 
 补丁只改变独立的 `FILE_ALL_INFORMATION`。Linux CIFS 在 POSIX 挂载上执行 `statx` 强制刷新时可能请求 `SMB_FIND_FILE_POSIX_INFO`，而 `CIFS_QUERY_INFO` ioctl 会生成复合请求。两者都不能保证在两种挂载上测到同一条优化路径。
 
-[query.c](query.c) 在同一个打开的只读文件描述符上重复 `lseek(9, 0, SEEK_END)`。`cifs_llseek()` 将 inode 的重验证时间置零，`cifs_revalidate_file_attr()` 通过 `cifs_get_file_info()`、`smb2_query_file_info()` 调用 `SMB2_query_info()`。后者明确请求 `FILE_ALL_INFORMATION`。每次调用都检查末尾偏移为 5，覆盖文件大小的正确性。这里没有逐字段校验整个 SMB 响应。
+[query.c](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/file-all-info-reply/query.c) 在同一个打开的只读文件描述符上重复 `lseek(9, 0, SEEK_END)`。`cifs_llseek()` 将 inode 的重验证时间置零，`cifs_revalidate_file_attr()` 通过 `cifs_get_file_info()`、`smb2_query_file_info()` 调用 `SMB2_query_info()`。后者明确请求 `FILE_ALL_INFORMATION`。每次调用都检查末尾偏移为 5，覆盖文件大小的正确性。这里没有逐字段校验整个 SMB 响应。
 
 两台 x86-64 Fedora QEMU 虚拟机均运行 `7.4.0-rc6+`，时钟源为 `kvm-clock`。先测目标提交，再测父提交。
 
-- [目标版构建](results/target-build.log)与[父提交构建](results/parent-build.log)只差 `fs/smb/server/smb2pdu.c`。`.config`、`bzImage`、内核 notes 和 `cifs.ko` 摘要一致。服务端 `ksmbd.ko` 不同，实际加载的 Build ID 与各自构建相符。
+- 两版源码只差 `fs/smb/server/smb2pdu.c`。`.config`、`bzImage`、内核 notes 和 `cifs.ko` 摘要一致。服务端 `ksmbd.ko` 不同，实际加载的 Build ID 与各自构建相符。
 - smb client（192.168.53.108）挂载 smb server（192.168.53.107）的 ksmbd 共享 `//192.168.53.107/test`。SMB 3.1.1 使用 `username=root,vers=3.1.1,actimeo=3600,nohandlecache,closetimeo=0` 加 `nounix` 或 `posix`，只在相同挂载与长度下比较。客户端和服务端分别在宿主机 CPU 16–19 和 20–23 上运行，计时程序固定到客户端 vCPU 1。
-- [目标版文件](results/target-verify.log)和[父提交文件](results/parent-verify.log)来自同一个 ext4 卷，文件名、inode、时间、大小和内容一致。64 和 200 字节的文件分别是 inode 16385、16388。共享配置未修改。每轮 hyperfine 测单进程串行查询的完整耗时，含客户端、网络、服务端和返回值校验。挂载、文件打开和关闭、读取计数及跟踪都在计时外。
-
+- 两版测试文件来自同一个 ext4 卷，文件名、inode、时间、大小和内容一致。64 和 200 字节的文件分别是 inode 16385、16388。共享配置未修改。每轮 hyperfine 测单进程串行查询的完整耗时，含客户端、网络、服务端和返回值校验。挂载、文件打开和关闭、读取计数及跟踪都在计时外。
 
 ## 响应分配核验
 
@@ -81,15 +76,13 @@
 
 主响应每次少申请 7920 B，降幅为 **94.65%**。目标版的 448 B 减去 4 B 前缀、72 B 响应头和 100 B 固定字段，还剩 272 B。共享根下的文件名转换为 UTF-16 时，还需容纳前导反斜线和终止符，正好可放下 134 个 ASCII 文件名字符。200 字节长名将新增临时申请算在内，两项合计从 8368 B 减到 852 B，减少 89.82%。两版共有的原始路径等分配没有计入。这里的百分比仅表示上述内存申请量的变化，不能用作耗时降幅或网络流量降幅。
 
-[目标版 nounix](results/target-nounix-trace.log) · [目标版 posix](results/target-posix-trace.log) · [父提交 nounix](results/parent-nounix-trace.log) · [父提交 posix](results/parent-posix-trace.log)
-
 ## 计数、复算和清理
 
 - 每轮客户端 `QueryInfos` 增加 200,000，`Creates`、`Closes`、三类失败和重连增量全为 0。分别启动时每版服务端的完整计时窗口有 3,200,016 条 `QUERY_INFO`，其中 3,200,000 条来自预热和正式计时。同次开机交替时，每次加载后有 800,016 条，其中计时占 800,000 条。
-- 在每个含挂载和卸载的完整窗口，服务端 `warning` 增量为 0，`error` 增量为 4，均计入 `other`。[目标版对照](results/target-control.log)与[父提交对照](results/parent-control.log)分别只执行 4 条有效负载查询。扣除指定查询后，额外 16 条 `QUERY_INFO` 和上述状态增量都与对照一致。四个独立跟踪窗口的 `error` 增量均为 0。
+- 在每个含挂载和卸载的完整窗口，服务端 `warning` 增量为 0，`error` 增量为 4，均计入 `other`。目标版对照与父提交对照分别只执行 4 条有效负载查询。扣除指定查询后，额外 16 条 `QUERY_INFO` 和上述状态增量都与对照一致。四个独立跟踪窗口的 `error` 增量均为 0。
 - 目标版启动时家目录自动 NFS 挂载早于网络就绪，手动补挂后正常。交替预热的第一组中，服务端第一次读取客户端日志时文件尚不可见，重读完成了核验，后续在计时外加入等待。所有原始轮次均保留。
 
-在本目录用 Python 3.10 或更新版本从原始日志复算。
+复测后，在工作目录用 Python 3.10 或更新版本从日志复算。
 
 ```bash
 set -o pipefail
@@ -97,4 +90,4 @@ set -o pipefail
     python3 -B ../paired.py | tee paired-verification.log)
 ```
 
-测试完成后已卸载 CIFS、[删除四个文件和清单](results/cleanup.log)、停止 ksmbd、卸载测试卷并关闭虚拟机。QEMU 每次退出均报告 `/etc/qemu-ifdown` 返回 256，测试期间无 CIFS 重连。临时模块副本已删除。内核源码已恢复到原分支 `for-ai`，构建目录保留父提交的产物。
+测试完成后已卸载 CIFS、删除四个文件和清单、停止 ksmbd、卸载测试卷并关闭虚拟机。QEMU 每次退出均报告 `/etc/qemu-ifdown` 返回 256，测试期间无 CIFS 重连。临时模块副本已删除。内核源码已恢复到原分支，构建目录保留父提交的产物。

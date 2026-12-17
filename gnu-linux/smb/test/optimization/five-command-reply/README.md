@@ -1,8 +1,8 @@
 # 06 · 五项复合请求
 
-**Subject** `smb/server: size five-command compounds for reparse point queries` · [补丁索引](../README.md)
+**Subject** `smb/server: size five-command compounds for reparse point queries` · [补丁索引](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/README.md)
 
-[复测步骤](methods.md) · [配置](case.conf) · [客户端](client.sh) · [服务端](server.sh) · [测试程序](compound.c) · [汇总脚本](summarize.py) · [全部用例](../common/README.md)
+[复测步骤](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/five-command-reply/methods.md) · [配置](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/five-command-reply/case.conf) · [客户端](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/five-command-reply/client.sh) · [服务端](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/five-command-reply/server.sh) · [测试程序](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/five-command-reply/compound.c) · [汇总脚本](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/five-command-reply/summarize.py) · [全部用例](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/common/README.md)
 
 每轮 N = 180,000 次。一个包内发五项 FILE_BASIC_INFORMATION，检查所有响应及 5 × N 次查询。该用例隔离扫描上限，与重解析点五项链走同一分配分支。
 
@@ -28,8 +28,8 @@
 
 五项复合请求，测五次基本信息查询。复合请求的主响应缓冲区从 **4,194,756 B 降至 2,244 B**，少申请 4,192,512 B（99.95%）。`KSMBD_COMPOUND_SCAN_LIMIT` 从 4 增至 5，五项基本信息查询为 `4 + 5 × 448 = 2,244`。
 
-六项链仍会回退。若改用输出上限为 16 KiB 的五项重解析点链，按[用例表](../common/README.md)的顺序，应用本补丁后申请 26,332 B，再应用[快照和重解析点查询补丁](../../tmp-optimization/snapshot-reparse-reply/README.md)后为 10,284 B。 [内存统计口径](../common/memory.md)
+六项链仍会回退。若改用输出上限为 16 KiB 的五项重解析点链，按[用例表](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/common/README.md)的顺序，应用本补丁后申请 26,332 B，再应用[快照和重解析点查询补丁](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/tmp-optimization/snapshot-reparse-reply/README.md)后为 10,284 B。 [内存统计口径](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/common/memory.md)
 
 ## 测试范围
 
-挂载 `test`。两版加载同一份[复合请求测试模块](compound-client.diff)，只在 `/mnt/smb-compound-bench` 上构造指定组合。普通文件操作难以固定发出相同的请求链。
+挂载 `test`。两版加载同一份[复合请求测试模块](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/five-command-reply/compound-client.diff)，只在 `/mnt/smb-compound-bench` 上构造指定组合。普通文件操作难以固定发出相同的请求链。

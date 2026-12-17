@@ -1,8 +1,8 @@
 # 05 · 不支持的 FSCTL
 
-**Subject** `smb/server: use small error replies for unsupported FSCTLs` · [补丁索引](../README.md)
+**Subject** `smb/server: use small error replies for unsupported FSCTLs` · [补丁索引](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/README.md)
 
-[复测步骤](methods.md) · [配置](case.conf) · [客户端](client.sh) · [服务端](server.sh) · [测试程序](query.c) · [汇总脚本](summarize.py) · [全部用例](../common/README.md)
+[复测步骤](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/unsupported-fsctl-reply/methods.md) · [配置](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/unsupported-fsctl-reply/case.conf) · [客户端](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/unsupported-fsctl-reply/client.sh) · [服务端](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/unsupported-fsctl-reply/server.sh) · [测试程序](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/unsupported-fsctl-reply/query.c) · [汇总脚本](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/unsupported-fsctl-reply/summarize.py) · [全部用例](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/common/README.md)
 
 每轮 N = 165,000 次。FSCTL_LMR_REQUEST_RESILIENCY，每次得到预期的 EOPNOTSUPP。测的是拒绝请求的开销。
 
@@ -28,7 +28,7 @@
 
 错误响应，测 FSCTL_LMR_REQUEST_RESILIENCY。复合请求的主响应缓冲区从 **4,194,756 B 降至 1,468 B**，少申请 4,193,288 B（99.97%）。`smb2_ioctl_rsp_bound()` 识别明确只返回错误的控制码，按小响应预留。
 
-本次测 FSCTL_LMR_REQUEST_RESILIENCY。未识别的控制码仍可能回退。 [内存统计口径](../common/memory.md)
+本次测 FSCTL_LMR_REQUEST_RESILIENCY。未识别的控制码仍可能回退。 [内存统计口径](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/common/memory.md)
 
 ## 测试范围
 
