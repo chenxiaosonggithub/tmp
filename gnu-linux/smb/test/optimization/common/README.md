@@ -33,3 +33,9 @@
 以上数字取自 2026-12-17 的原序列 `b624dc8dfa9f` 到 `e9220870f956`，重排后没有重新计时。共 16 个构建，每次都重启两台 Fedora QEMU，核对 `7.4.0-rc6+` 内核 notes、CIFS 和 ksmbd Build ID。服务端使用同一块 ext4 测试卷和同一份 ksmbd 配置。每个补丁与原第一父提交相比，每种挂载分别取 3 轮中位数，180 轮耗时为 12.260～50.111 秒。
 
 01～08 在两种挂载下的目标版最慢一轮均快于父版最快一轮。09、11 各有一组区间重叠。10、12～15 的两种挂载方向不一致。样本有限，测试顺序、调度及缓存可能影响结果。不同用例的耗时或内存节省量不能相加。
+
+## CIFS 短请求
+
+[SET_INFO · b624dc8dfa9f](../../tmp-optimization/set-info/README.md) 和 [QUERY_INFO · e584cd5e4f72](../../tmp-optimization/query-info/README.md) 各自提供复测步骤和历史结果。两例使用同次开机交替加载模块的 6 对数据，单独列出，见[历史记录](info-history.md)。
+
+从对应的用例目录运行 `prepare.sh`。两个目录通过相对软链接共用本目录的 `info-*.sh`、`info-summarize.py` 和 `info.c`。

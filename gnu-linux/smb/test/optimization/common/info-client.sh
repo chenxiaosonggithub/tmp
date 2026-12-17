@@ -1,23 +1,32 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-only
-# Dedicated, idle CIFS test client. See methods.md.
+# Dedicated, idle CIFS test client. See the case's methods.md.
 set -euo pipefail
 export LC_ALL=C
-share="//${1:?server IP}/test"
-phase=${2:?control|boot|pair}
-op=${3:?set|query}
-version=${4:?set|query|base}
-index=${5:-0}
+cd "$(dirname "$0")"
+source ./case.conf
+share="//${1:?usage: bash client.sh SERVER_IP [smoke|target|parent] [control|boot]}/test"
+version=${2:-smoke}
+phase=${3:-control}
+index=0
 : "${PASSWD:?export PASSWD first}"
-case "$op:$version" in set:set|set:query|query:query|query:base) ;; *) exit 2 ;; esac
-case $phase in
-    control) runs=(0); count=10 ;;
-    boot) runs=(0 1); count=180000 ;;
-    pair) runs=("$index"); count=180000 ;;
-    *) exit 2 ;;
+[[ $op == set || $op == query ]]
+case $version in
+    smoke) [[ $# -le 2 || ( $# == 3 && $phase == smoke ) ]]; phase=control ;;
+    target|parent) [[ $(head -1 "results/$version-build.log") == "${!version}" ]] ;;
+    *) echo 'expected smoke, target or parent' >&2; exit 2 ;;
 esac
+case $phase in
+    control) [[ $# -le 3 ]]; runs=(0); count=10 ;;
+    boot) [[ $# == 3 ]]; runs=(0 1); count=$iterations ;;
+    pair)
+        [[ $# == 4 && $4 =~ ^[0-9]+$ && $4 -le $pairs ]]
+        index=$4; runs=("$index"); count=$iterations ;;
+    *) echo 'expected control, boot or pair' >&2; exit 2 ;;
+esac
+[[ $count =~ ^[1-9][0-9]*$ && $((count % 2)) == 0 ]]
 file=$(<name)
-[[ $file =~ ^cifs-info\.[a-zA-Z0-9]{8}$ ]]
+[[ $file =~ ^cifs-$op\.[a-zA-Z0-9]{8}$ ]]
 if mountpoint -q /mnt || findmnt -rn -t cifs,smb3; then echo 'client busy' >&2; exit 1; fi
 tmp=$(mktemp -d)
 mounted=0
@@ -30,6 +39,7 @@ trap cleanup EXIT
 trap 'exit 130' INT TERM
 build=results/$version-build.log
 mod=modules/$version.ko
+[[ -s $build && -s $mod ]] || { echo "run record-build.sh $version first" >&2; exit 1; }
 expected=$(awk '/^cifs.ko +Build ID:/{print $4}' "$build")
 [[ $(sha256sum < "$mod" | cut -d' ' -f1) == "$(awk '/\/cifs.ko$/ && length($1)==64 {print $1}' "$build")" ]]
 [[ $(sha256sum < /sys/kernel/notes | cut -d' ' -f1) == "$(awk '/ vmlinux.notes$/{print $1}' "$build")" ]]
@@ -118,3 +128,4 @@ for mode in nounix posix; do
     echo "unmounted $mode"
 done
 echo "complete $phase $op $version $index"
+if [[ $version == smoke ]]; then echo "PASS smoke $op"; fi

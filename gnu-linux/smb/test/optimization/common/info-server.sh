@@ -2,6 +2,9 @@
 # SPDX-License-Identifier: GPL-2.0-only
 set -euo pipefail
 export LC_ALL=C
+cd "$(dirname "$0")"
+source ./case.conf
+[[ $op == set || $op == query ]]
 root=/tmp/s_test
 cfg=/usr/local/etc/ksmbd/ksmbd.conf
 stats=/proc/fs/ksmbd/server
@@ -19,7 +22,7 @@ echo
 case ${1:-} in
     create)
         (set -C; : > name)
-        path=$(mktemp "$root/cifs-info.XXXXXXXX")
+        path=$(mktemp "$root/cifs-$op.XXXXXXXX")
         basename "$path" > name
         printf hello > "$path"
         sync -f "$path"
@@ -28,7 +31,7 @@ case ${1:-} in
     *) echo 'usage: bash server.sh create|check|cleanup' >&2; exit 2 ;;
 esac
 file=$(<name)
-[[ $file =~ ^cifs-info\.[a-zA-Z0-9]{8}$ ]]
+[[ $file =~ ^cifs-$op\.[a-zA-Z0-9]{8}$ ]]
 path=$root/$file
 [[ -f $path && ! -L $path && $(stat -c %s "$path") == 5 && $(<"$path") == hello ]]
 stat -c 'file %n inode %i size %s mode %a' "$path"
