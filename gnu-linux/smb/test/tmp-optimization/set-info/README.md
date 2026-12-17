@@ -1,8 +1,10 @@
 # CIFS 短 SET_INFO 请求
 
+**Subject** `cifs: use small request buffers for short SMB2 SET_INFO` · [补丁索引](../README.md)
+
 [复测步骤](methods.md) · [配置](case.conf) · [准备脚本](prepare.sh) · [客户端](client.sh) · [服务端](server.sh) · [测试程序](info.c) · [汇总脚本](summarize.py) · [全部用例](../../optimization/common/README.md)
 
-- 目标提交 `b624dc8dfa9f7d2b09e8670a2ef0018892396822`
+- `case.conf` 中的复测目标 `b624dc8dfa9f7d2b09e8670a2ef0018892396822`
 - 第一父提交 `e584cd5e4f724e7333b1ebd597de107d85943001`
 
 在同一读写句柄上调用 `ftruncate`，文件大小在 6 和 5 字节之间交替，结束后校验内容仍为 `hello`。每次操作只允许一条 SET_INFO，其他命令、失败和重连增量均须为 0。

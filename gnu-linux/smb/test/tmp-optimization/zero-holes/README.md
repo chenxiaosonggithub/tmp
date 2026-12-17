@@ -1,8 +1,10 @@
 # 15 · 取消稀疏标志
 
+**Subject** `ksmbd: defer zero buffer allocation until the first hole` · [补丁索引](../README.md)
+
 [复测步骤](methods.md) · [配置](case.conf) · [客户端](client.sh) · [服务端](server.sh) · [测试程序](vfs.c) · [汇总脚本](summarize.py) · [全部用例](../../optimization/common/README.md)
 
-当前复测目标 `edb64030de52`，第一父提交 `0e6b7ada3b0c`。每轮 N = 70,000 次。对已分配且无洞的 8 KiB 文件先设置再取消稀疏属性，每次 2 个 FSCTL_SET_SPARSE。用 SEEK_HOLE 和文件摘要复核。
+`case.conf` 中的复测目标 `edb64030de52`，第一父提交 `0e6b7ada3b0c`。每轮 N = 70,000 次。对已分配且无洞的 8 KiB 文件先设置再取消稀疏属性，每次 2 个 FSCTL_SET_SPARSE。用 SEEK_HOLE 和文件摘要复核。
 
 ## 历史耗时
 

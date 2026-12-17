@@ -1,8 +1,10 @@
 # 11 · 4 MiB 压缩写
 
+**Subject** `cifs: size the compression sample buffer for alternate blocks` · [补丁索引](../README.md)
+
 [复测步骤](methods.md) · [配置](case.conf) · [客户端](client.sh) · [服务端](server.sh) · [测试程序](compress.c) · [汇总脚本](summarize.py) · [全部用例](../../optimization/common/README.md)
 
-当前复测目标 `0a016cf8a948`，第一父提交 `cada7289ed9c`。每轮 N = 2,900 次。在同一位置直接写 4 MiB 的 00 至 ff 重复串，核对 LZ77 协商、N 次 WRITE、4 MiB × N 逻辑写入量及网卡发送量。
+`case.conf` 中的复测目标 `0a016cf8a948`，第一父提交 `cada7289ed9c`。每轮 N = 2,900 次。在同一位置直接写 4 MiB 的 00 至 ff 重复串，核对 LZ77 协商、N 次 WRITE、4 MiB × N 逻辑写入量及网卡发送量。
 
 ## 历史耗时
 

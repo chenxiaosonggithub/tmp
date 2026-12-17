@@ -1,8 +1,10 @@
 # 13 · 命名流 READ
 
+**Subject** `ksmbd: reuse the stream xattr buffer for READ replies` · [补丁索引](../README.md)
+
 [复测步骤](methods.md) · [配置](case.conf) · [客户端](client.sh) · [服务端](server.sh) · [测试程序](vfs.c) · [汇总脚本](summarize.py) · [全部用例](../../optimization/common/README.md)
 
-当前复测目标 `16184af0ca96`，第一父提交 `1e8d610c863a`。每轮 N = 115,000 次。每次从偏移 0 直接请求 4 MiB。命名流只有 1,024 个 S。检查每次短读、N 次 READ 和累计字节数。
+`case.conf` 中的复测目标 `16184af0ca96`，第一父提交 `1e8d610c863a`。每轮 N = 115,000 次。每次从偏移 0 直接请求 4 MiB。命名流只有 1,024 个 S。检查每次短读、N 次 READ 和累计字节数。
 
 ## 历史耗时
 

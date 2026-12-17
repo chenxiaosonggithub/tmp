@@ -1,8 +1,10 @@
 # 12 · 完整文件信息查询
 
+**Subject** `ksmbd: limit compound FILE_ALL_INFORMATION replies to the output size` · [补丁索引](../README.md)
+
 [复测步骤](methods.md) · [配置](case.conf) · [客户端](client.sh) · [服务端](server.sh) · [测试程序](query.c) · [汇总脚本](summarize.py) · [全部用例](../../optimization/common/README.md)
 
-当前复测目标 `1e8d610c863a`，第一父提交 `0a016cf8a948`。每轮 N = 170,000 次。类型 1、类 18、上限 256，核对 FILE_ALL_INFORMATION 的名字、前导反斜线和长度。截断的长名另用 `check-local.sh names` 检查。
+`case.conf` 中的复测目标 `1e8d610c863a`，第一父提交 `0a016cf8a948`。每轮 N = 170,000 次。类型 1、类 18、上限 256，核对 FILE_ALL_INFORMATION 的名字、前导反斜线和长度。截断的长名另用 `check-local.sh names` 检查。
 
 ## 历史耗时
 

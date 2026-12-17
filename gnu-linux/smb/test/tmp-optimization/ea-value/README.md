@@ -1,8 +1,10 @@
 # 10 · 读取扩展属性
 
+**Subject** `ksmbd: read extended attribute values directly into the reply` · [补丁索引](../README.md)
+
 [复测步骤](methods.md) · [配置](case.conf) · [客户端](client.sh) · [服务端](server.sh) · [测试程序](query.c) · [汇总脚本](summarize.py) · [全部用例](../../optimization/common/README.md)
 
-当前复测目标 `cada7289ed9c`，第一父提交 `ed1c750b75cf`。每轮 N = 165,000 次。每次 fgetxattr 读取 user.bench 的 3,072 个 E。检查内容和服务端 QUERY_INFO 请求数。
+`case.conf` 中的复测目标 `cada7289ed9c`，第一父提交 `ed1c750b75cf`。每轮 N = 165,000 次。每次 fgetxattr 读取 user.bench 的 3,072 个 E。检查内容和服务端 QUERY_INFO 请求数。
 
 ## 历史耗时
 

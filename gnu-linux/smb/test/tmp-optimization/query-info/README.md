@@ -1,8 +1,10 @@
 # CIFS 短 QUERY_INFO 请求
 
+**Subject** `cifs: use small request buffers for short SMB2 QUERY_INFO` · [补丁索引](../README.md)
+
 [复测步骤](methods.md) · [配置](case.conf) · [准备脚本](prepare.sh) · [客户端](client.sh) · [服务端](server.sh) · [测试程序](info.c) · [汇总脚本](summarize.py) · [全部用例](../../optimization/common/README.md)
 
-- 目标提交 `e584cd5e4f724e7333b1ebd597de107d85943001`
+- `case.conf` 中的复测目标 `e584cd5e4f724e7333b1ebd597de107d85943001`
 - 第一父提交 `12049d4c57a30936eacf2918f61091a2f3d9b6ff`
 
 在同一只读句柄上调用 `statx`，指定 `AT_EMPTY_PATH | AT_STATX_FORCE_SYNC`，逐次校验文件大小为 5。每次操作只允许一条 QUERY_INFO，其他命令、失败和重连增量均须为 0。

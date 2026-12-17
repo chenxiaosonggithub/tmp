@@ -1,5 +1,7 @@
 # ksmbd 短 POSIX 文件名查询的耗时对比
 
+**Subject** `ksmbd: convert short POSIX query names directly into the reply` · [补丁索引](../README.md)
+
 **确认了分配优化，未测出稳定的端到端提速。** 在 64 字节 ASCII 文件名上，`e53b004bdbc5` 每次 POSIX 查询省掉一次 130 B 的临时 UTF-16 分配。每轮 20 万次查询，两版分别启动时 POSIX 中位耗时减少 2.342 秒（9.42%），但未修改的非 POSIX 路径也减少了 6.20%。同次开机交替加载模块后，POSIX 四对差值的中位数为节省 0.675 秒，平均却多用 0.465 秒。现有数据不足以把固定比例的耗时降幅归因于这个补丁。
 
 [复测步骤](methods.md) · [客户端](client.sh) · [查询程序](query.c) · [服务端](server.sh) · [分配跟踪](trace-server.sh) · [交替测试](paired.sh)

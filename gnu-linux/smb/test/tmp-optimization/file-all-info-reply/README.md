@@ -1,5 +1,7 @@
 # ksmbd 独立 FILE_ALL_INFORMATION 响应的耗时对比
 
+**Subject** `ksmbd: use a small buffer for standalone FILE_ALL_INFORMATION` · [补丁索引](../README.md)
+
 ## 8844a9879bac 五轮复测
 
 **本次没有观察到稳定的端到端提速。** 在同次开机只更换 `ksmbd.ko` 的 5 对测试里，每轮查询 20 万次。按每对耗时降幅的中位数，POSIX 和非 POSIX 短名分别慢 0.45% 和 0.23%，长名分别快 2.31% 和 3.35%。分别启动两版内核时，四组中位耗时均增加，增幅 21.41%～36.35%。

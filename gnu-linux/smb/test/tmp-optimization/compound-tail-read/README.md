@@ -1,8 +1,10 @@
 # 08 · 复合请求末项 READ
 
+**Subject** `ksmbd: skip the payload reservation for a final compound READ` · [补丁索引](../README.md)
+
 [复测步骤](methods.md) · [配置](case.conf) · [客户端](client.sh) · [服务端](server.sh) · [测试程序](compound.c) · [汇总脚本](summarize.py) · [全部用例](../../optimization/common/README.md)
 
-当前复测目标 `c5552458be99`，第一父提交 `68ebe7f1ca98`。每轮 N = 180,000 次。定长 FILE_BASIC_INFORMATION 后接 256 KiB READ。检查末项短读返回完整的 4,096 个 A。只减少主响应预留，另行分配的数据缓冲区不计入节省量。
+`case.conf` 中的复测目标 `c5552458be99`，第一父提交 `68ebe7f1ca98`。每轮 N = 180,000 次。定长 FILE_BASIC_INFORMATION 后接 256 KiB READ。检查末项短读返回完整的 4,096 个 A。只减少主响应预留，另行分配的数据缓冲区不计入节省量。
 
 ## 历史耗时
 

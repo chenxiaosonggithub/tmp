@@ -1,8 +1,10 @@
 # 09 · 快照枚举
 
+**Subject** `ksmbd: use small replies for snapshot and reparse point queries` · [补丁索引](../README.md)
+
 [复测步骤](methods.md) · [配置](case.conf) · [客户端](client.sh) · [服务端](server.sh) · [测试程序](query.c) · [汇总脚本](summarize.py) · [全部用例](../../optimization/common/README.md)
 
-当前复测目标 `ed1c750b75cf`，第一父提交 `c5552458be99`。每轮 N = 175,000 次。FSCTL_SRV_ENUM_SNAPS 返回 16 字节的空快照列表。
+`case.conf` 中的复测目标 `ed1c750b75cf`，第一父提交 `c5552458be99`。每轮 N = 175,000 次。FSCTL_SRV_ENUM_SNAPS 返回 16 字节的空快照列表。
 
 ## 历史耗时
 

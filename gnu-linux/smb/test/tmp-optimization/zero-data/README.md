@@ -1,8 +1,10 @@
 # 14 · 4 KiB 清零
 
+**Subject** `ksmbd: size the zero buffer to the FSCTL_SET_ZERO_DATA range` · [补丁索引](../README.md)
+
 [复测步骤](methods.md) · [配置](case.conf) · [客户端](client.sh) · [服务端](server.sh) · [测试程序](vfs.c) · [汇总脚本](summarize.py) · [全部用例](../../optimization/common/README.md)
 
-当前复测目标 `0e6b7ada3b0c`，第一父提交 `16184af0ca96`。每轮 N = 165,000 次。对已分配的普通 8 KiB 文件执行 FSCTL_SET_ZERO_DATA，范围 [0,4096)。前半段预置为零，后半段全 Z，复测不改变字节内容。
+`case.conf` 中的复测目标 `0e6b7ada3b0c`，第一父提交 `16184af0ca96`。每轮 N = 165,000 次。对已分配的普通 8 KiB 文件执行 FSCTL_SET_ZERO_DATA，范围 [0,4096)。前半段预置为零，后半段全 Z，复测不改变字节内容。
 
 ## 历史耗时
 
