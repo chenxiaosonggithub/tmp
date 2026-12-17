@@ -4,13 +4,13 @@
 
 | 项目 | 值 |
 | --- | --- |
-| 目标提交 | `b5c93791d361d1434b80f1b0ff012c3aa20df183` |
-| 第一父提交 | `46fbd4683f555b7389966d2dc9a3a57ff2513f9c` |
+| 目标补丁 Subject | `smb/server: bound compound replies for security queries` |
+| 对照版本 | 父提交 |
 | 每轮操作 | `query 4 /mnt/sba 155000` |
 | 工作负载 | `OWNER + GROUP + DACL` |
 | 固定次数 N | 155,000 |
 
-`order=3` 是当前补丁顺序，`caseid=4` 是程序选择请求的固定编号。类型 3，附加信息 7，输出上限 16 KiB，检查 owner、group、DACL 的偏移和返回字节。
+`order=3` 是用例表中的顺序，`caseid=4` 是程序选择请求的固定编号。类型 3，附加信息 7，输出上限 16 KiB，检查 owner、group、DACL 的偏移和返回字节。
 
 使用对应版本的原生 CIFS 模块，挂载 `test`。 通过 `CIFS_QUERY_INFO` 发送包含 CREATE、QUERY_INFO 或 IOCTL、CLOSE 的复合请求。
 

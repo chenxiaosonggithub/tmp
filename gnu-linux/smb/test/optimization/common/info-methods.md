@@ -1,9 +1,9 @@
 # 独立运行一个 CIFS 用例
 
-| 用例入口 | 目标提交 | 第一父提交 | 负载 |
-| --- | --- | --- | --- |
-| [set-info](../../tmp-optimization/set-info/methods.md) | `b624dc8dfa9f` | `e584cd5e4f72` | 已打开的读写句柄上执行 `ftruncate` |
-| [query-info](../../tmp-optimization/query-info/methods.md) | `e584cd5e4f72` | `12049d4c57a3` | 已打开的只读句柄上执行强制同步 `statx` |
+| 用例入口 | Subject | 负载 |
+| --- | --- | --- |
+| [set-info](../../tmp-optimization/set-info/methods.md) | `cifs: use small request buffers for short SMB2 SET_INFO` | 已打开的读写句柄上执行 `ftruncate` |
+| [query-info](../../tmp-optimization/query-info/methods.md) | `cifs: use small request buffers for short SMB2 QUERY_INFO` | 已打开的只读句柄上执行强制同步 `statx` |
 
 请从上表对应的用例目录进入。短检查按第 1～3 节执行，使用已有构建，两种挂载各运行 10 次，不计时。正式复测按第 1 节准备工作目录，跳到第 4 节。
 
@@ -86,7 +86,7 @@ systemctl stop ksmbd && umount /tmp/s_test && rmdir /tmp/s_test
 
 ## 4. 可选的单补丁复测
 
-本节仅在需要性能数据时使用。第 1 节另建独立工作目录，跳过 `record-build.sh smoke`。在 ai-build 内核根目录中保存原分支和 HEAD，检查补丁关系。
+本节仅在需要性能数据时使用。第 1 节另建独立工作目录，跳过 `record-build.sh smoke`。在 ai-build 内核根目录中保存原分支和 HEAD，核对目标提交与父提交的关系。
 
 ```bash
 source "$d/case.conf"
@@ -132,7 +132,7 @@ bash server.sh check > "results/$tag-$op-postboot.log"
 
 每种挂载预热一轮、正式计时一轮。每轮在 vCPU 1 上执行 180,000 次操作，含预热都要超过 10 秒。如果太快，在两版开测前统一增大本例 `case.conf` 里的 `iterations`，使用偶数并重新测完整组。每轮的程序启动、请求往返和返回值检查计入耗时，文件准备、挂载、打开、检查计数及卸载在计时外。客户端 `sample` 行从第 6 列起依次是 SetInfos、QueryInfos、Creates、Closes、Flushes、其他命令合计（含前三种非目标命令）、失败、重连、Large、Small、SMBs 的增量。
 
-**目标版结束后**保留 `name` 和共享文件，按第 3 节停止服务并关机。**父版结束后**可直接在 ai-build 执行 `python3 -B "$d/summarize.py" --boot-only`，输出 `results/boot-*.tsv`。如需交替加载模块，保持父版启动的两台机器和服务运行，在专用客户端执行以下流程。
+**测完目标提交后**保留 `name` 和共享文件，按第 3 节停止服务并关机。**测完父提交后**可直接在 ai-build 执行 `python3 -B "$d/summarize.py" --boot-only`，输出 `results/boot-*.tsv`。如需交替加载模块，保持两台机器和服务运行，在专用客户端执行以下流程。
 
 ```bash
 # qemu98
@@ -143,9 +143,9 @@ bash paired.sh "$ip" | tee "results/order-$op.log"
 bash server.sh check > "results/parent-$op-postpair.log"
 ```
 
-[paired.sh](info-paired.sh) 每次完整卸载、加载客户端模块，复核 Build ID，固定先测 `nounix` 再测 `posix`。第 0 对预热，正式 6 对轮流先测目标版和父版。结束后在 qemu99 确认已卸载并执行 `unset PASSWD`，qemu98 执行 `bash server.sh cleanup | tee results/cleanup.log`，再按第 3 节停止服务和关机。
+[paired.sh](info-paired.sh) 每次完整卸载、加载客户端模块，复核 Build ID，固定先测 `nounix` 再测 `posix`。第 0 对预热，正式 6 对轮流先测目标提交和父提交。结束后在 qemu99 确认已卸载并执行 `unset PASSWD`，qemu98 执行 `bash server.sh cleanup | tee results/cleanup.log`，再按第 3 节停止服务和关机。
 
-在 ai-build 执行下列命令。未做交替测试时，汇总命令加 `--boot-only`。用 Python 3.10 或以上版本。正值表示节省，百分比以父版为基线。单补丁工作目录只读取本例的两版日志。要复算历史数据，在 `set-info/` 或 `query-info/` 目录执行 `python3 -B summarize.py --history`，从本例的 `results/history/` 读取日志。
+在 ai-build 执行下列命令。未做交替测试时，汇总命令加 `--boot-only`。用 Python 3.10 或以上版本。正值表示节省，百分比以父提交为基线。单补丁工作目录只读取本例的两版日志。要复算历史数据，在 `set-info/` 或 `query-info/` 目录执行 `python3 -B summarize.py --history`，从本例的 `results/history/` 读取日志。
 
 ```bash
 python3 -B "$d/summarize.py"

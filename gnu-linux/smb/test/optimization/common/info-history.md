@@ -6,16 +6,16 @@
 
 ## 同一次开机只换客户端模块
 
-2026 年 12 月 17 日实测。两台虚拟机、ksmbd、共享、测试文件保持不变。每个补丁直接对比第一父提交。每组先完整预热一对，再测 6 对，目标版、父版各先测 3 次。一次加载后依次挂载 `nounix` 和 `posix`，每种挂载各执行一轮，下一次加载前卸载。即使版本相同也重载模块。所有正式轮均保留。
+2026 年 12 月 17 日实测。两台虚拟机、ksmbd、共享、测试文件保持不变。每个补丁都与父提交比较。每组先完整预热一对，再测 6 对，目标提交和父提交各先测 3 次。一次加载后依次挂载 `nounix` 和 `posix`，每种挂载各执行一轮，下一次加载前卸载。即使版本相同也重载模块。所有正式轮均保留。
 
-| 操作 | 挂载 | 父版 6 轮合计 | 目标 6 轮合计 | 平均每轮节省 | 总耗时降幅 | 配对节省中位数 | 配对降幅中位数 | 目标更快 |
+| 操作 | 挂载 | 父提交 6 轮合计 | 目标提交 6 轮合计 | 平均每轮节省 | 总耗时降幅 | 配对节省中位数 | 配对降幅中位数 | 目标更快 |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | SET_INFO | POSIX | 104.974 | 101.513 | +0.577 | +3.30% | +1.520 | +8.02% | 4/6 |
 | SET_INFO | 非 POSIX | 103.702 | 99.161 | +0.757 | +4.38% | +1.434 | +7.93% | 4/6 |
 | QUERY_INFO | POSIX | 95.866 | 98.157 | −0.382 | −2.39% | −0.355 | −2.16% | 2/6 |
 | QUERY_INFO | 非 POSIX | 93.601 | 94.140 | −0.090 | −0.58% | +0.047 | +0.32% | 3/6 |
 
-耗时单位为秒，正值省时，负值多用时。总耗时降幅为两版合计之差除以父版合计。配对统计在每对内先算父版减目标版，再除以该对父版得到降幅，最后分别取中位数。表格从未舍入数据计算。48 轮正式计时为 13.967～19.471 秒，8 轮预热为 15.494～17.297 秒。
+耗时单位为秒，正值省时，负值多用时。每对节省时间为父提交耗时减去目标提交耗时，除以该对父提交耗时得到配对降幅。对这两项分别取中位数。总耗时降幅按两版的 6 轮合计耗时用同一公式计算。表格从未舍入数据计算。48 轮正式计时为 13.967～19.471 秒，8 轮预热为 15.494～17.297 秒。
 
 [汇总](results/history/cifs-info/summary.tsv) · [每对原值和差值](results/history/cifs-info/pairs.tsv) · [全部计时、预热与计数](results/history/cifs-info/samples.tsv) · [SET_INFO 顺序](../../tmp-optimization/set-info/results/history/order-set.log) · [QUERY_INFO 顺序](../../tmp-optimization/query-info/results/history/order-query.log) · [复核结果](results/history/cifs-info/verification.log)
 
@@ -23,35 +23,35 @@
 
 ## 计时路径
 
-| 补丁 | 相对第一父提交 | 每轮 180,000 次操作 | 计时内唯一的 SMB 命令 |
-| --- | --- | --- | --- |
-| `b624dc8dfa9f` | `e584cd5e4f72` | 对同一文件描述符反复执行 `ftruncate`，文件在 6 和 5 字节之间交替 | SET_INFO |
-| `e584cd5e4f72` | `12049d4c57a3` | 对同一文件描述符反复执行 `statx`，强制同步并逐次检查大小为 5 | QUERY_INFO |
+| Subject | 每轮 180,000 次操作 | 计时内唯一的 SMB 命令 |
+| --- | --- | --- |
+| `cifs: use small request buffers for short SMB2 SET_INFO` | 对同一文件描述符反复执行 `ftruncate`，文件在 6 和 5 字节之间交替 | SET_INFO |
+| `cifs: use small request buffers for short SMB2 QUERY_INFO` | 对同一文件描述符反复执行 `statx`，强制同步并逐次检查大小为 5 | QUERY_INFO |
 
 两项都在单进程内串行执行。打开文件、挂载、关闭文件和采集计数均在计时外。沿用 `stat --cached=never` 强制刷新属性的思路，用 `AT_EMPTY_PATH | AT_STATX_FORCE_SYNC` 复用已打开的句柄。这样能把路径遍历、反复启动进程和目录同步等工作排除在计时之外。结果只覆盖这两种短请求，不代表 `statfs`、`rsync`、加密或并发负载的性能。
 
 ## 分开启动的参考数据
 
-三次均先构建、再重新启动客户端和服务端，按 `b624dc8dfa9f → e584cd5e4f72 → 12049d4c57a3` 的顺序运行。每种挂载、每个操作各预热一轮、正式计时一轮。版本与开机顺序重合，开机至测试的间隔也不同。这组结果用于核对路径和量级，未并入交替测试。单位为秒。
+先测 SET_INFO 补丁，再测 QUERY_INFO 补丁，最后测父提交。每次都先构建内核，再重新启动客户端和服务端。每种挂载、每个操作各预热一轮、正式计时一轮。版本与开机顺序重合，开机至测试的间隔也不同。这组结果用于核对路径和量级，未并入交替测试。单位为秒。
 
-| 操作 | 挂载 | 父版预热 | 目标预热 | 父版正式 | 目标正式 | 节省 | 降幅 |
+| 操作 | 挂载 | 父提交预热 | 目标提交预热 | 父提交正式 | 目标提交正式 | 节省 | 降幅 |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | SET_INFO | POSIX | 16.280 | 13.487 | 16.852 | 13.927 | +2.926 | +17.36% |
 | SET_INFO | 非 POSIX | 16.039 | 18.973 | 14.999 | 18.440 | −3.441 | −22.94% |
 | QUERY_INFO | POSIX | 16.529 | 14.424 | 17.061 | 13.496 | +3.565 | +20.90% |
 | QUERY_INFO | 非 POSIX | 16.972 | 17.824 | 14.330 | 13.268 | +1.062 | +7.41% |
 
-[SET_INFO 目标](../../tmp-optimization/set-info/results/history/set-set-boot.log) · [SET_INFO 父版](../../tmp-optimization/set-info/results/history/query-set-boot.log) · [QUERY_INFO 目标](../../tmp-optimization/query-info/results/history/query-query-boot.log) · [QUERY_INFO 父版](../../tmp-optimization/query-info/results/history/base-query-boot.log)
+[SET_INFO 目标](../../tmp-optimization/set-info/results/history/set-set-boot.log) · [SET_INFO 父提交](../../tmp-optimization/set-info/results/history/query-set-boot.log) · [QUERY_INFO 目标](../../tmp-optimization/query-info/results/history/query-query-boot.log) · [QUERY_INFO 父提交](../../tmp-optimization/query-info/results/history/base-query-boot.log)
 
 ## 单一变量和计数核验
 
 - 两台 Fedora QEMU 的内核均为 `7.4.0-rc6+`，时钟源为 `kvm-clock`。qemu99 绑定宿主机 CPU 16～19，qemu98 绑定 CPU 20～23，计时程序绑在客户端 vCPU 1。没有独占宿主机，网络和调度等待都计入墙钟时间。
-- [set](../../tmp-optimization/set-info/results/history/set-build.log)、[query](../../tmp-optimization/query-info/results/history/query-build.log)、[base](../../tmp-optimization/query-info/results/history/base-build.log) 三次构建均启用 `CONFIG_CIFS_STATS2`，关闭 KASAN。`.config`、bzImage、内核 notes、`ksmbd.ko` 的 SHA-256 相同。`cifs.ko` 不同，每次都核对加载的 Build ID。交替测试还核对两端启动 ID 未变。
+- [SET_INFO](../../tmp-optimization/set-info/results/history/set-build.log)、[QUERY_INFO](../../tmp-optimization/query-info/results/history/query-build.log)、[父提交](../../tmp-optimization/query-info/results/history/base-build.log) 三次构建均启用 `CONFIG_CIFS_STATS2`，关闭 KASAN。`.config`、bzImage、内核 notes、`ksmbd.ko` 的 SHA-256 相同。`cifs.ko` 不同，每次都核对加载的 Build ID。交替测试还核对两端启动 ID 未变。
 - qemu99（192.168.53.108）将 qemu98 的 `//192.168.53.107/test` 挂到 `/mnt`，ksmbd 配置未改。固定 `username=root,vers=3.1.1,actimeo=3600,nohandlecache,closetimeo=0,nostrictsync`，分别加 `nounix` 和 `posix`。按实际挂载选项分组，两个模式之间不计算降幅。复用同一 ext4 卷的同一个文件，inode 为 16385。
 
 72 轮含预热共 12,960,000 次操作。每轮客户端 `SMBs` 和目标命令均增加 180,000，其他命令、失败、重连增量均为 0。每轮结束在计时外强制查大小，服务端按阶段核验内容为 `hello`。两项操作、两种挂载的 `/proc/fs/cifs/Stats` 缓冲池计数结果完全一致。
 
-| 每轮取用次数 | 父版 | 目标版 | 变化 |
+| 每轮取用次数 | 父提交 | 目标提交 | 变化 |
 | --- | ---: | ---: | ---: |
 | Total Large | 180,000 | 0 | −180,000 |
 | Small | 180,000 | 360,000 | +180,000 |
@@ -65,5 +65,5 @@
 ## 环境记录和恢复
 
 - 前两次开机两端各在启动约 1.25 秒时记录一次 `Watchdog remote CPU 1 read timed out`。第三次开机[服务端](../../tmp-optimization/query-info/results/history/base-server-clock.log)在 95.19 秒、[客户端](../../tmp-optimization/query-info/results/history/base-client-clock.log)在 120.08 秒各记录一次，客户端提示发生在 SET_INFO 交替预热期间。两端始终使用 `kvm-clock`。所有样本均保留。
-- 已卸载 CIFS，[删除测试文件和清单](../../tmp-optimization/query-info/results/history/cleanup.log)，停止 ksmbd，卸载测试卷，关闭两台虚拟机。QEMU 退出时 `/etc/qemu-ifdown` 返回 256，未见计时期间重连。未改服务配置。三份临时模块副本已删除。内核源码恢复到分支 `for-ai` 的 `b624dc8dfa9f`，构建产物仍为 `12049d4c57a3`。
+- 已卸载 CIFS，[删除测试文件和清单](../../tmp-optimization/query-info/results/history/cleanup.log)，停止 ksmbd，卸载测试卷，关闭两台虚拟机。QEMU 退出时 `/etc/qemu-ifdown` 返回 256，未见计时期间重连。未改服务配置。三份临时模块副本已删除。内核源码已恢复到 `for-ai` 分支的 SET_INFO 目标提交，构建产物仍对应最后测试的父提交。
 - 在各用例目录执行 `python3 -B summarize.py --history` 可分别复算对应的日志。每个原始日志中的 JSON 行均为单轮 hyperfine 结果。

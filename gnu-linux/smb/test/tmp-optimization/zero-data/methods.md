@@ -4,13 +4,13 @@
 
 | 项目 | 值 |
 | --- | --- |
-| 目标提交 | `0e6b7ada3b0c7a33b885d2bc2103d857e1e967ab` |
-| 第一父提交 | `16184af0ca961054ec77c58afbe9d730104d4215` |
+| 目标补丁 Subject | `ksmbd: size the zero buffer to the FSCTL_SET_ZERO_DATA range` |
+| 对照版本 | 父提交 |
 | 每轮操作 | `vfs 10 /mnt/smb-zero 165000` |
 | 工作负载 | `FSCTL_SET_ZERO_DATA` |
 | 固定次数 N | 165,000 |
 
-`order=14` 是当前补丁顺序，`caseid=10` 是程序选择请求的固定编号。对已分配的普通 8 KiB 文件执行 FSCTL_SET_ZERO_DATA，范围 [0,4096)。前半段预置为零，后半段全 Z，复测不改变字节内容。
+`order=14` 是用例表中的顺序，`caseid=10` 是程序选择请求的固定编号。对已分配的普通 8 KiB 文件执行 FSCTL_SET_ZERO_DATA，范围 [0,4096)。前半段预置为零，后半段全 Z，复测不改变字节内容。
 
 使用对应版本的原生 CIFS 模块，挂载 `test`。 通过 `CIFS_QUERY_INFO` 发送包含 CREATE、QUERY_INFO 或 IOCTL、CLOSE 的复合请求。
 

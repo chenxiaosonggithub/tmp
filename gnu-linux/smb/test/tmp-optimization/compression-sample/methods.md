@@ -4,13 +4,13 @@
 
 | 项目 | 值 |
 | --- | --- |
-| 目标提交 | `0a016cf8a9481f474458f4a278d6aa37aeddfd45` |
-| 第一父提交 | `cada7289ed9c36e97ffbd6251728e28c6d4b46a0` |
+| 目标补丁 Subject | `cifs: size the compression sample buffer for alternate blocks` |
+| 对照版本 | 父提交 |
 | 每轮操作 | `compress /mnt/smb-comp 2900` |
 | 工作负载 | `compress 4 MiB` |
 | 固定次数 N | 2,900 |
 
-`order=11` 是当前补丁顺序，`caseid=12` 是程序选择请求的固定编号。在同一位置直接写 4 MiB 的 00 至 ff 重复串，核对 LZ77 协商、N 次 WRITE、4 MiB × N 逻辑写入量及网卡发送量。
+`order=11` 是用例表中的顺序，`caseid=12` 是程序选择请求的固定编号。在同一位置直接写 4 MiB 的 00 至 ff 重复串，核对 LZ77 协商、N 次 WRITE、4 MiB × N 逻辑写入量及网卡发送量。
 
 使用对应版本的原生 CIFS 模块，挂载 `test`。增加 `cache=none,compress,wsize=4194304`。确认两次挂载均协商 LZ77。此项核对两版 ksmbd 模块相同，原生 CIFS 模块不同。
 

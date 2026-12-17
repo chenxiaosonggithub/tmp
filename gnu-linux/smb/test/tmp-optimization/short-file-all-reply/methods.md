@@ -4,13 +4,13 @@
 
 | 项目 | 值 |
 | --- | --- |
-| 目标提交 | `1e8d610c863ad54a5008e2b2918b95fd96036c57` |
-| 第一父提交 | `0a016cf8a9481f474458f4a278d6aa37aeddfd45` |
+| 目标补丁 Subject | `ksmbd: limit compound FILE_ALL_INFORMATION replies to the output size` |
+| 对照版本 | 父提交 |
 | 每轮操作 | `query 3 /mnt/sba 170000` |
 | 工作负载 | `FILE_ALL_INFORMATION` |
 | 固定次数 N | 170,000 |
 
-`order=12` 是当前补丁顺序，`caseid=3` 是程序选择请求的固定编号。类型 1、类 18、上限 256，核对 FILE_ALL_INFORMATION 的名字、前导反斜线和长度。截断的长名另用 `check-local.sh names` 检查。
+`order=12` 是用例表中的顺序，`caseid=3` 是程序选择请求的固定编号。类型 1、类 18、上限 256，核对 FILE_ALL_INFORMATION 的名字、前导反斜线和长度。截断的长名另用 `check-local.sh names` 检查。
 
 使用对应版本的原生 CIFS 模块，挂载 `test`。 通过 `CIFS_QUERY_INFO` 发送包含 CREATE、QUERY_INFO 或 IOCTL、CLOSE 的复合请求。
 

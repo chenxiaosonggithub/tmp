@@ -1,24 +1,33 @@
 # 复测 ksmbd 扩展属性查询耗时
 
-用两台 Fedora x86_64 虚拟机。qemu99 是 CIFS 客户端，qemu98 是 ksmbd 服务端。在两台机和编译环境均可访问的、独立于被测 SMB 共享的空目录中放入本目录的 `*.sh`，创建 `results/`。两台虚拟机以 root 在该目录中执行命令。
+用两台 Fedora x86_64 虚拟机。qemu99 是 CIFS 客户端，qemu98 是 ksmbd 服务端。第 1 节的命令会在测试目录旁新建工作目录并复制脚本。确保构建机和两台虚拟机都能访问该目录，且目录位于被测 SMB 共享之外。两台虚拟机以 root 在该目录中执行命令。
 
-依赖 Bash、attr、cifs-utils、util-linux、coreutils、awk、jq 和 hyperfine。汇总用 Python 3。计时外核验用 tracefs、函数跟踪、kmem 和系统调用事件。两版使用相同的虚拟机启动参数、网络、内核配置、客户端工具、服务配置与数据。目标版先测，父版后测。
+依赖 Bash、attr、cifs-utils、util-linux、coreutils、awk、jq 和 hyperfine。汇总用 Python 3。计时外核验用 tracefs、函数跟踪、kmem 和系统调用事件。两版使用相同的虚拟机启动参数、网络、内核配置、客户端工具、服务配置与数据。目标版先测，父提交后测。
 
 ## 1. 编译并启动
 
-在构建终端进入 `/home/chenxiaosong/code/kernel-for-ai`，记录分支、HEAD 和第一父提交。下列路径是本次环境的值，复测时让 `out` 指向新工作目录中的 `results`。
+在构建终端使用包含该补丁的内核分支。以下命令记录原分支和 HEAD，按 Subject 查找目标提交并解析父提交。`sed` 只更新 `verify.sh` 副本中的预期版本。
 
 ```bash
-out=/home/chenxiaosong/code/tmp/gnu-linux/smb/test/optimization/ea-reply/results
+src=/home/chenxiaosong/code/tmp/gnu-linux/smb/test/optimization/ea-reply
+work=$(mktemp -d "$src/../ea-run.XXXXXX") &&
+out="$work/results" &&
+mkdir "$out" &&
+cp "$src"/*.sh "$work/" &&
+echo "work=$work" &&
+cd /home/chenxiaosong/code/kernel-for-ai &&
 orig_branch=$(git symbolic-ref --short HEAD) &&
 orig_head=$(git rev-parse HEAD) &&
-target=12a89e85663c9d8cc4d2a6ec3269ee0c5e9ae2ce &&
-parent=$(git rev-parse "$target^1") &&
+subject='smb/server: bound extended attribute replies by OutputBufferLength' &&
+target=$(git log -1 --format=%H --fixed-strings --grep="$subject" HEAD) &&
+test -n "$target" && test "$(git show -s --format=%s "$target")" = "$subject" &&
+parent=$(git rev-parse --verify "$target^1") &&
 git diff --quiet && git diff --cached --quiet &&
+sed -i "s/^expected=.*/expected=($target $parent)/" "$work/verify.sh" &&
 git checkout --detach "$target"
 ```
 
-两版都执行下列构建和检查。先设 `v=target`，切换父版后改为 `v=parent`。检查 olddefconfig、bzImage、modules、modules_install 的输出，任何阶段失败都停止测试。构建脚本的最后一条命令可能掩盖前面的失败。
+两版都执行下列构建和检查。先设 `v=target`，切换父提交后改为 `v=parent`。检查 olddefconfig、bzImage、modules、modules_install 的输出，任何阶段失败都停止测试。构建脚本的最后一条命令可能掩盖前面的失败。
 
 ```bash
 v=target
@@ -46,7 +55,7 @@ rc=$?
 
 ## 2. 固定服务端和数据
 
-两台虚拟机都设 `v=target` 和 `set -o pipefail`。父版改成 `v=parent`。在 qemu98 上确认 ksmbd 未运行、`[test]` 指向 `/tmp/s_test`，用 `lsblk -f` 核实已有测试盘。挂载同一个 ext4 卷，不重新格式化。保持 `/usr/local/etc/ksmbd/ksmbd.conf` 不变。
+两台虚拟机都设 `v=target` 和 `set -o pipefail`。父提交改成 `v=parent`。在 qemu98 上确认 ksmbd 未运行、`[test]` 指向 `/tmp/s_test`，用 `lsblk -f` 核实已有测试盘。挂载同一个 ext4 卷，不重新格式化。保持 `/usr/local/etc/ksmbd/ksmbd.conf` 不变。
 
 ```bash
 uuid=159fd87e-6ac3-4d44-b803-3345f43a6f15
@@ -59,7 +68,7 @@ ip -4 -br addr show dev ens2
 
 用 [server.sh](server.sh) 只创建一次测试树。首次准备数据时运行 `bash server.sh create`。它把随机目录名写入工作目录的 `name`，在被测共享下创建两棵树。每棵树包括一个目录和 1,999 个空文件。`plain` 下无用户扩展属性，`attr` 下每个对象均有且仅有 `user.bench="abc"`。本次在预检阶段完成创建，正式测试前重新启动了两台虚拟机。
 
-正式测试时两版都执行如下命令。脚本检查卷、文件数、大小和属性，打印文件相对路径与 inode 号组成的清单摘要。父版不再创建或写入文件。确认无其他客户端和请求后再开始。
+正式测试时两版都执行如下命令。脚本检查卷、文件数、大小和属性，打印文件相对路径与 inode 号组成的清单摘要。父提交不再创建或写入文件。确认无其他客户端和请求后再开始。
 
 ```bash
 bash server.sh reuse | tee "results/$v-verify.log" &&
@@ -136,7 +145,7 @@ cat /proc/fs/ksmbd/server > "results/$v-ctrl.after"
 
 ## 5. 更换内核、清理及复算
 
-在 qemu98 确认客户端已断开。目标版保留测试树和 `name`，父版完成全部测试后才删除本次创建的数据。两版均停止服务并卸载测试卷。
+在 qemu98 确认客户端已断开。目标版保留测试树和 `name`，父提交完成全部测试后才删除本次创建的数据。两版均停止服务并卸载测试卷。
 
 ```bash
 if [[ $v == parent ]]; then
@@ -150,7 +159,7 @@ rmdir /tmp/s_test
 
 完成目标版后在原构建终端执行 `git diff --quiet && git diff --cached --quiet && git checkout --detach "$parent"`，用相同命令编译。重新启动两台虚拟机，设置 `v=parent`，复用相同的数据盘与工作目录，重复第 2～5 步。
 
-两版完成后，从工作目录运行如下命令。可以直接用本目录附带的日志复算，不需要虚拟机。先核对构建、实际挂载及数据，再检查跟踪和逐轮计数。汇总按第 1～5 轮计算每组中位数和均值，差值为父版减目标版，百分比为差值除以父版乘 100。
+两版完成后，从新工作目录运行如下命令。复算历史日志时，使用原脚本和对应的日志，无需启动虚拟机。先核对构建、实际挂载及数据，再检查跟踪和逐轮计数。汇总按第 1～5 轮计算每组中位数和均值，差值为父提交减目标版，百分比为差值除以父提交乘 100。
 
 ```bash
 (
@@ -161,7 +170,7 @@ rmdir /tmp/s_test
 )
 ```
 
-比较完成后在原构建终端恢复分支。此操作保留父版构建产物。
+比较完成后在原构建终端恢复分支。此操作保留父提交构建产物。
 
 ```bash
 git checkout "$orig_branch" &&

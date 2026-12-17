@@ -4,13 +4,13 @@
 
 | 项目 | 值 |
 | --- | --- |
-| 目标提交 | `d9b7ad817dcda17ff41a32466a80d5eccc686565` |
-| 第一父提交 | `b624dc8dfa9f7d2b09e8670a2ef0018892396822` |
+| 目标补丁 Subject | `smb/server: use small compound replies for short name queries` |
+| 对照版本 | 父提交 |
 | 每轮操作 | `query 1 /mnt/sba 165000` |
 | 工作负载 | `FS_ATTRIBUTE_INFORMATION` |
 | 固定次数 N | 165,000 |
 
-`order=1` 是当前补丁顺序，`caseid=1` 是程序选择请求的固定编号。通过 CIFS_QUERY_INFO 发送文件系统类型 2、类 5、上限 64 的查询，校验 NTFS 及 20 字节结果。
+`order=1` 是用例表中的顺序，`caseid=1` 是程序选择请求的固定编号。通过 CIFS_QUERY_INFO 发送文件系统类型 2、类 5、上限 64 的查询，校验 NTFS 及 20 字节结果。
 
 使用对应版本的原生 CIFS 模块，挂载 `test`。 通过 `CIFS_QUERY_INFO` 发送包含 CREATE、QUERY_INFO 或 IOCTL、CLOSE 的复合请求。
 

@@ -4,13 +4,13 @@
 
 | 项目 | 值 |
 | --- | --- |
-| 目标提交 | `fb8a333898bd81dad502c29d5b6da2c071a75074` |
-| 第一父提交 | `fe76f0050e3faf7ece8cee118ba092c1a4635a92` |
+| 目标补丁 Subject | `smb/server: size five-command compounds for reparse point queries` |
+| 对照版本 | 父提交 |
 | 每轮操作 | `compound query5 180000` |
 | 工作负载 | `5 x FILE_BASIC_INFORMATION` |
 | 固定次数 N | 180,000 |
 
-`order=6` 是当前补丁顺序，`caseid=9` 是程序选择请求的固定编号。一个包内发五项 FILE_BASIC_INFORMATION，检查所有响应及 5 × N 次查询。该用例隔离扫描上限，与重解析点五项链走同一分配分支。
+`order=6` 是用例表中的顺序，`caseid=9` 是程序选择请求的固定编号。一个包内发五项 FILE_BASIC_INFORMATION，检查所有响应及 5 × N 次查询。该用例隔离扫描上限，与重解析点五项链走同一分配分支。
 
 挂载 `test`。两版加载同一份[复合请求测试模块](compound-client.diff)，只在 `/mnt/smb-compound-bench` 上构造指定组合。普通文件操作难以固定发出相同的请求链。
 

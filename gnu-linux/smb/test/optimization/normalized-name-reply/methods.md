@@ -4,13 +4,13 @@
 
 | 项目 | 值 |
 | --- | --- |
-| 目标提交 | `46fbd4683f555b7389966d2dc9a3a57ff2513f9c` |
-| 第一父提交 | `d9b7ad817dcda17ff41a32466a80d5eccc686565` |
+| 目标补丁 Subject | `smb/server: bound normalized name replies by OutputBufferLength` |
+| 对照版本 | 父提交 |
 | 每轮操作 | `query 2 /mnt/sba 160000` |
 | 工作负载 | `FILE_NORMALIZED_NAME_INFORMATION` |
 | 固定次数 N | 160,000 |
 
-`order=2` 是当前补丁顺序，`caseid=2` 是程序选择请求的固定编号。类型 1、类 48、上限 128，核对规范化文件名和 UTF-16 长度。
+`order=2` 是用例表中的顺序，`caseid=2` 是程序选择请求的固定编号。类型 1、类 48、上限 128，核对规范化文件名和 UTF-16 长度。
 
 使用对应版本的原生 CIFS 模块，挂载 `test`。 通过 `CIFS_QUERY_INFO` 发送包含 CREATE、QUERY_INFO 或 IOCTL、CLOSE 的复合请求。
 

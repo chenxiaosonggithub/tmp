@@ -1,5 +1,7 @@
 # CIFS 短 SET_INFO 请求 · 复测步骤
 
+**Subject** `cifs: use small request buffers for short SMB2 SET_INFO`
+
 [历史结果](README.md#历史结果) · [配置](case.conf) · [完整双机命令](../../optimization/common/info-methods.md)
 
 ## 准备本例
@@ -27,6 +29,6 @@ bash "$d/record-build.sh" smoke
 
 ## 单补丁复测
 
-从[准备本例](#准备本例)新建工作目录，跳过短检查。按[单补丁复测步骤](../../optimization/common/info-methods.md#4-可选的单补丁复测)依次构建本例的目标提交和第一父提交。每轮执行 180,000 次操作，分别核验 `nounix` 和 `posix` 的 SET_INFO 计数。交替加载模块时使用 [paired.sh](paired.sh)，两版完成后用 [summarize.py](summarize.py) 汇总。
+从[准备本例](#准备本例)新建工作目录，跳过短检查。按[单补丁复测步骤](../../optimization/common/info-methods.md#4-可选的单补丁复测)依次构建本例的目标提交和父提交。每轮执行 180,000 次操作，分别核验 `nounix` 和 `posix` 的 SET_INFO 计数。交替加载模块时使用 [paired.sh](paired.sh)，两版完成后用 [summarize.py](summarize.py) 汇总。
 
 仅复算已有日志时，在本目录执行 `python3 -B summarize.py --history`，详见[复算历史日志](README.md#复算历史日志)。

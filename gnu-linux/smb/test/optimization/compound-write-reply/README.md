@@ -4,23 +4,23 @@
 
 ## libsmb2 直连对比（无 CIFS 挂载）
 
-**在相同的 `CREATE + WRITE + CLOSE` 负载下，`a385001c1ee8` 使非 POSIX 和 POSIX 两组的每轮中位耗时分别减少了 29.248 秒（55.42%）和 29.579 秒（55.97%）。** 两组都由 libsmb2 直接发送复合请求。这个结果衡量 ksmbd 处理复合写时的收益，不能直接用于估算普通 Linux CIFS 挂载写入的提速。
+**在相同的 `CREATE + WRITE + CLOSE` 负载下，该补丁使非 POSIX 和 POSIX 两组的每轮中位耗时分别减少了 29.248 秒（55.42%）和 29.579 秒（55.97%）。** 两组都由 libsmb2 直接发送复合请求。这个结果衡量 ksmbd 处理复合写时的收益，不能直接用于估算普通 Linux CIFS 挂载写入的提速。
 
-| 扩展模式 | 每轮耗时 | 父版 `fa1041c3e52c` | 目标版 `a385001c1ee8` | 节省时间 | 降幅 |
+| 扩展模式 | 每轮耗时 | 父提交 | 目标提交 | 节省时间 | 降幅 |
 | --- | --- | ---: | ---: | ---: | ---: |
 | `nounix` | 中位数 | 52.775 s | 23.526 s | 29.248 s | 55.42% |
 | `nounix` | 均值 | 52.460 s | 23.414 s | 29.046 s | 55.37% |
 | `posix` | 中位数 | 52.845 s | 23.266 s | 29.579 s | 55.97% |
 | `posix` | 均值 | 52.750 s | 23.303 s | 29.446 s | 55.82% |
 
-每轮连续发送 180,000 组复合请求。每个版本、每种模式预热 1 轮，正式计时 10 轮。40 轮正式样本最短 22.204 秒，4 轮预热最短 21.098 秒。节省时间和降幅按未舍入的数值计算，降幅为 `(父版耗时 - 目标版耗时) / 父版耗时`。复测脚本生成的 `summary.csv` 用负值表示耗时减少。
+每轮连续发送 180,000 组复合请求。每个版本、每种模式预热 1 轮，正式计时 10 轮。40 轮正式样本最短 22.204 秒，4 轮预热最短 21.098 秒。节省时间和降幅按未舍入的数值计算，降幅为 `(父提交耗时 - 目标版耗时) / 父提交耗时`。复测脚本生成的 `summary.csv` 用负值表示耗时减少。
 
 [直连复测步骤](#libsmb2-直连复测步骤)
 
 <details>
 <summary>每轮耗时（秒，预热不计入统计）</summary>
 
-| 轮次 | 非 POSIX 父版 | 非 POSIX 目标版 | POSIX 父版 | POSIX 目标版 |
+| 轮次 | 非 POSIX 父提交 | 非 POSIX 目标版 | POSIX 父提交 | POSIX 目标版 |
 | --- | ---: | ---: | ---: | ---: |
 | 预热 | 52.361684145 | 21.098262614 | 52.187948021 | 23.096020850 |
 | 1 | 51.411489161 | 22.275636640 | 53.562068390 | 23.131216808 |
@@ -48,7 +48,7 @@ done
 
 `nounix` 和 `posix` 是程序参数。两组均未执行 `mount.cifs`。`nounix` 不声明 SMB 3.1.1 POSIX 扩展，CREATE 不带 POSIX 上下文。`posix` 在 NEGOTIATE 时加入 `0x0100` 上下文，验证服务端返回的扩展标识，并在每条 CREATE 中携带 POSIX 上下文。程序逐次核对 CREATE 响应与所选模式一致。
 
-两版均使用相同的两台 x86_64 QEMU/KVM 虚拟机，内核为 `7.4.0-rc6+`，关闭 KASAN。两版使用相同的客户端程序、脚本和 ksmbd 配置，服务端复用同一 ext4 文件（inode 16385）。每次用 `FILE_OPEN` 打开已有文件，从偏移 0 覆盖写 1,024 个 `W` 并关闭。三条命令合在一个请求里，收到三个成功响应并确认写满 1,024 字节后才发下一组。本次先测目标版再测父版，每版只启动一次，均先测 `nounix` 再测 `posix`。虚拟机调度和固定测试顺序可能影响数值。
+两版均使用相同的两台 x86_64 QEMU/KVM 虚拟机，内核为 `7.4.0-rc6+`，关闭 KASAN。两版使用相同的客户端程序、脚本和 ksmbd 配置，服务端复用同一 ext4 文件（inode 16385）。每次用 `FILE_OPEN` 打开已有文件，从偏移 0 覆盖写 1,024 个 `W` 并关闭。三条命令合在一个请求里，收到三个成功响应并确认写满 1,024 字节后才发下一组。本次先测目标版再测父提交，每版只启动一次，均先测 `nounix` 再测 `posix`。虚拟机调度和固定测试顺序可能影响数值。
 
 ### 如何验证两组都命中了补丁
 
@@ -56,7 +56,7 @@ done
 
 每版的 `bench` 包括两种模式各 1 次计时外请求、1 轮预热和 10 轮正式样本。服务端 CREATE、WRITE、CLOSE 计数各增加 3,960,002，写入 4,055,042,048 字节。每版全局 `error` 计数增加 2，只建立和断开两个连接的对照也增加 2。四个跟踪窗口内各有 30 条命令成功，错误增量为 0。
 
-两版都使用 `kvm-clock`。目标版两端在启动约 1.2 秒时、父版服务端在约 9.2 秒时、父版客户端在计时结束后的清理阶段，各出现一次时钟看门狗超时。切换版本关机时 QEMU 提示 `qemu-ifdown` 返回 256。重启后网络和两组试跑均通过，计时期间未观察到同类提示。
+两版都使用 `kvm-clock`。目标版两端在启动约 1.2 秒时、父提交服务端在约 9.2 秒时、父提交客户端在计时结束后的清理阶段，各出现一次时钟看门狗超时。切换版本关机时 QEMU 提示 `qemu-ifdown` 返回 256。重启后网络和两组试跑均通过，计时期间未观察到同类提示。
 
 ### libsmb2 直连复测步骤
 
@@ -67,14 +67,16 @@ done
 ```bash
 orig_branch=$(git symbolic-ref --short HEAD) &&
 orig_head=$(git rev-parse HEAD) &&
-target=a385001c1ee848f2c24633407ea2cd039b2d8873 &&
+subject='smb/server: bound compound reply space for writes' &&
+target=$(git log -1 --format=%H --fixed-strings --grep="$subject" HEAD) &&
+test -n "$target" && test "$(git show -s --format=%s "$target")" = "$subject" &&
 parent=$(git rev-parse "$target^1") &&
 git diff --quiet && git diff --cached --quiet &&
 git checkout --detach "$target" &&
 bash ../x86_64-build.sh all
 ```
 
-完成目标版第 2 至 6 步并保留测试文件后，再构建第一父提交 `fa1041c3e52c6a57293034254281134f7854507b`，重复相同步骤。
+完成目标版第 2 至 6 步并保留测试文件后，再构建父提交，重复相同步骤。
 
 ```bash
 git checkout --detach "$parent" && bash ../x86_64-build.sh all
@@ -82,9 +84,9 @@ git checkout --detach "$parent" && bash ../x86_64-build.sh all
 
 每次构建都确认内核编译和模块安装成功。用 `readelf -n x86_64-build/fs/smb/server/ksmbd.ko | grep 'Build ID'` 记录模块标识，重启 qemu99 和 qemu98，核对 `uname -r` 和 `cat /proc/sys/kernel/random/boot_id`。启动服务后，确认 `server.sh` 输出的 `ksmbd ID` 与本次构建一致。
 
-两台虚拟机均以 root 进入同一个工作目录，执行 `set -o pipefail`。测目标版时设置 `v=target`，测父版时设置 `v=parent`。
+两台虚拟机均以 root 进入同一个工作目录，执行 `set -o pipefail`。测目标版时设置 `v=target`，测父提交时设置 `v=parent`。
 
-**2. 在 qemu98 准备同一个文件。** 保持原有的 ksmbd 配置，确认服务已停止、`test` 是指向 `/tmp/s_test` 的专用可写共享。以下 UUID 对应本次的服务端 ext4 卷。新一轮对比先用 `create` 独占创建文件，父版用 `reuse` 复用。若准备阶段已生成专用测试文件，在确认它可以覆盖和删除后将 `stage` 设为 `reuse`。[server.sh](libsmb2/server.sh) 会先校验长度、内容和权限。本次沿用了准备阶段创建的文件，两版都执行 `reuse`。
+**2. 在 qemu98 准备同一个文件。** 保持原有的 ksmbd 配置，确认服务已停止、`test` 是指向 `/tmp/s_test` 的专用可写共享。以下 UUID 对应本次的服务端 ext4 卷。新一轮对比先用 `create` 独占创建文件，父提交用 `reuse` 复用。若准备阶段已生成专用测试文件，在确认它可以覆盖和删除后将 `stage` 设为 `reuse`。[server.sh](libsmb2/server.sh) 会先校验长度、内容和权限。本次沿用了准备阶段创建的文件，两版都执行 `reuse`。
 
 ```bash
 uuid=159fd87e-6ac3-4d44-b803-3345f43a6f15
@@ -131,7 +133,7 @@ paste "$v.before" "$v.after" "$v-ctrl.before" "$v-ctrl.after" |
     awk 'BEGIN { print "counter bench connect" } { print $1, $4-$2, $8-$6 }'
 ```
 
-**6. 清理并汇总。** 在 qemu98，目标版执行 `bash server.sh finish` 保留测试文件，父版执行 `bash server.sh cleanup` 仅删除本次测试文件。两条命令都会检查无客户端连接、校验数据、停止服务并卸载测试卷。两版均完成后，在内核源码目录执行 `git checkout "$orig_branch"`，确认 `git rev-parse HEAD` 与保存的 `$orig_head` 相同。收集两端的日志后，在工作目录运行 [summarize.sh](libsmb2/summarize.sh) 和 [check-trace.sh](libsmb2/check-trace.sh)。
+**6. 清理并汇总。** 在 qemu98，目标版执行 `bash server.sh finish` 保留测试文件，父提交执行 `bash server.sh cleanup` 仅删除本次测试文件。两条命令都会检查无客户端连接、校验数据、停止服务并卸载测试卷。两版均完成后，在内核源码目录执行 `git checkout "$orig_branch"`，确认 `git rev-parse HEAD` 与保存的 `$orig_head` 相同。收集两端的日志后，在工作目录运行 [summarize.sh](libsmb2/summarize.sh) 和 [check-trace.sh](libsmb2/check-trace.sh)。
 
 ```bash
 bash summarize.sh && bash check-trace.sh

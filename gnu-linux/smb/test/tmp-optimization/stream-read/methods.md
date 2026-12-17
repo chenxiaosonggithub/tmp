@@ -4,13 +4,13 @@
 
 | 项目 | 值 |
 | --- | --- |
-| 目标提交 | `16184af0ca961054ec77c58afbe9d730104d4215` |
-| 第一父提交 | `1e8d610c863ad54a5008e2b2918b95fd96036c57` |
+| 目标补丁 Subject | `ksmbd: reuse the stream xattr buffer for READ replies` |
+| 对照版本 | 父提交 |
 | 每轮操作 | `vfs 13 /mnt/smb-ads:bench 115000` |
 | 工作负载 | `ADS read 4 MiB` |
 | 固定次数 N | 115,000 |
 
-`order=13` 是当前补丁顺序，`caseid=13` 是程序选择请求的固定编号。每次从偏移 0 直接请求 4 MiB。命名流只有 1,024 个 S。检查每次短读、N 次 READ 和累计字节数。
+`order=13` 是用例表中的顺序，`caseid=13` 是程序选择请求的固定编号。每次从偏移 0 直接请求 4 MiB。命名流只有 1,024 个 S。检查每次短读、N 次 READ 和累计字节数。
 
 使用 `test3` 共享并启用 `streams_xattr`，增加 `nomapposix,noserverino,cache=none,rsize=4194304`。两版使用相同的[命名流测试模块](stream-client.diff)。POSIX 挂载仍正常协商，仅在该测试路径上采用 Windows 风格打开和路径查询并省略 POSIX CREATE 上下文，避免把冒号当作普通文件名的一部分。结果只适用于命名流。
 
@@ -45,6 +45,6 @@ bash stream-probe.sh "$tag" client "$ip"
 bash stream-probe.sh "$tag" stop
 ```
 
-`results/$tag-stream-client.trace` 应合计 8 次 `offset=0x0 len=0x400000`。在 `results/$tag-stream-server.trace` 核对 `smb2_alloc_read_buf`。历史跟踪每版用了 40 次请求，父版有 40 次 4 MiB 申请，目标版省去了这 40 次。
+`results/$tag-stream-client.trace` 应合计 8 次 `offset=0x0 len=0x400000`。在 `results/$tag-stream-server.trace` 核对 `smb2_alloc_read_buf`。历史跟踪每版用了 40 次请求，父提交有 40 次 4 MiB 申请，目标版省去了这 40 次。
 
 可在内核根目录另跑 `bash "$src/../../optimization/common/check-local.sh" stream`。覆盖范围见[局部检查](../../optimization/common/methods.md#局部检查)。

@@ -4,13 +4,13 @@
 
 | 项目 | 值 |
 | --- | --- |
-| 目标提交 | `75882bc1b086e00391b248e765f6475baf2a43ee` |
-| 第一父提交 | `b5c93791d361d1434b80f1b0ff012c3aa20df183` |
+| 目标补丁 Subject | `smb/server: reserve small buffers for fixed-size replies in compounds` |
+| 对照版本 | 父提交 |
 | 每轮操作 | `compound flush2 105000` |
 | 工作负载 | `FLUSH + FLUSH` |
 | 固定次数 N | 105,000 |
 
-`order=4` 是当前补丁顺序，`caseid=5` 是程序选择请求的固定编号。对同一打开句柄发送两项 FLUSH，检查两个响应和 2 × N 次 Flushes。
+`order=4` 是用例表中的顺序，`caseid=5` 是程序选择请求的固定编号。对同一打开句柄发送两项 FLUSH，检查两个响应和 2 × N 次 Flushes。
 
 挂载 `test`。两版加载同一份[复合请求测试模块](compound-client.diff)，只在 `/mnt/smb-compound-bench` 上构造指定组合。普通文件操作难以固定发出相同的请求链。
 

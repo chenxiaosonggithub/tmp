@@ -28,11 +28,11 @@
 
 ## 测试方法
 
-- 先测目标提交 `5b4ea09cd64144070863177e2c1d279eeeccb5b6`，再测其第一父提交 `adae79b9956dce8b92f51693e9b6dbf7085eb978`。每次在 x86_64 下执行 `bash ../x86_64-build.sh all`，确认内核及模块构建、安装成功，再重启两台虚拟机。两版的挂载顺序均为 `nounix`、`posix`。
+- 先测目标提交，再测父提交。每次在 x86_64 下执行 `bash ../x86_64-build.sh all`，确认内核及模块构建、安装成功，再重启两台虚拟机。两版的挂载顺序均为 `nounix`、`posix`。
 - 客户端为 qemu99（192.168.53.108），服务端为 qemu98（192.168.53.107）。使用虚拟机实际地址挂载 `//192.168.53.107/test`，固定参数为 `username=root,vers=3.1.1,nohandlecache`。两轮复用同一块现有的 ext4 测试盘和同一份 ksmbd 配置。
 - 先从 /dev/urandom 一次性生成 4,096,000 字节的 [input.bin](input.bin)。所有测试使用同一份输入。每轮启动 60 次 xfs_io，每次按相同顺序复制源文件的 1,000 个 4 KiB 区间到目标文件相应位置。重复覆盖同一目标文件会复用缓存。
 - 每组预热 1 轮、正式计时 5 轮。hyperfine 的 prepare 在每轮前清零并同步目标，conclude 在每轮后用 cmp 校验，这两步均在计时外。计时包含 Bash 循环、xfs_io 启动、文件操作和复制。另做的小规模试跑只用于选取循环次数，未计入结果。
-- 两台虚拟机两版的内核版本均为 `7.4.0-rc6+`。构建配置、bzImage、cifs.ko 哈希相同。已核对运行中的 ksmbd 模块 Build ID，目标提交为 `bad160198235e8bea81d9edfb823e5d23453dc2f`，父提交为 `7678589f79c3a7f97760f5e3954d335fef61e324`。详见[目标构建](target-artifacts.txt)、[父提交构建](parent-artifacts.txt)、[目标服务端](target-server.txt)和[父提交服务端](parent-server.txt)。
+- 两台虚拟机两版的内核版本均为 `7.4.0-rc6+`。构建配置、bzImage、cifs.ko 哈希相同。已核对运行中的 ksmbd 模块 Build ID，按目标提交、父提交的顺序分别为 `bad160198235e8bea81d9edfb823e5d23453dc2f` 和 `7678589f79c3a7f97760f5e3954d335fef61e324`。详见[目标构建](target-artifacts.txt)、[父提交构建](parent-artifacts.txt)、[目标服务端](target-server.txt)和[父提交服务端](parent-server.txt)。
 
 ## 复制路径与校验
 

@@ -16,8 +16,10 @@ printf '%s@%s\n' "$(id -un)" "$(hostname)"
 
 在 ai-build 的 `chenxiaosong@workspace-fedora` 上，先记录原分支和 HEAD。工作树或暂存区有已跟踪改动、切换提交失败时停止，保留改动。
 
+在包含该补丁的内核分支上执行以下命令，按完整 Subject 定位目标提交并解析父提交。`sed` 只更新工作目录中 `summarize.py` 副本的校验值，保留原脚本以便复算历史数据。
+
 ```bash
-src=/home/chenxiaosong/code/tmp/gnu-linux/smb/test/optimization/file-all-info-reply
+src=/home/chenxiaosong/code/tmp/gnu-linux/smb/test/tmp-optimization/file-all-info-reply
 work=$(mktemp -d "$src/../file-all-run.XXXXXX") &&
 mkdir "$work/results" &&
 cp "$src"/*.sh "$src"/*.py "$src"/query.c "$work/" &&
@@ -25,10 +27,14 @@ echo "work=$work" &&
 cd /home/chenxiaosong/code/kernel-for-ai &&
 orig_branch=$(git symbolic-ref --short HEAD) &&
 orig_head=$(git rev-parse HEAD) &&
-target=$(git rev-parse --verify 'cbe784a67741bed31ae10ec6ba55d22c68626733^{commit}') &&
+subject='ksmbd: use a small buffer for standalone FILE_ALL_INFORMATION' &&
+target=$(git log -1 --format=%H --fixed-strings --grep="$subject" HEAD) &&
+test -n "$target" && test "$(git show -s --format=%s "$target")" = "$subject" &&
 parent=$(git rev-parse --verify "$target^1") &&
 git diff --quiet && git diff --cached --quiet &&
 git diff --stat "$parent" "$target" &&
+sed -E -i -e "s/(\"target\": \")[0-9a-f]{40}/\1$target/" \
+          -e "s/(\"parent\": \")[0-9a-f]{40}/\1$parent/" "$work/summarize.py" &&
 git checkout --detach "$target" &&
 pair=$(mktemp -d "$work/pair.XXXXXX") &&
 echo "$pair" &&
@@ -108,7 +114,7 @@ cat /proc/fs/ksmbd/server > "results/$v-ctrl.before"
 
 ## 3. 核对查询并计时
 
-在 qemu99 用实际服务端地址，确认 `/mnt` 空闲且没有其他 CIFS 挂载。设置 SMB 测试账号密码。以下步骤在目标版、父版上顺序相同。
+在 qemu99 用实际服务端地址，确认 `/mnt` 空闲且没有其他 CIFS 挂载。设置 SMB 测试账号密码。以下步骤在目标版、父提交上顺序相同。
 
 ```bash
 # qemu99
@@ -165,7 +171,7 @@ bash trace-server.sh 2>&1 | tee "results/$v-$mode-trace.log"
 
 每个跟踪窗口应有 40 条成功的 `QUERY_INFO`，无 `CREATE`、`CLOSE`、警告和错误。检查跟踪缓冲区没有覆盖丢失，并在每个工作线程内依次匹配 `smb2_allocate_rsp_buf` 及其 kmalloc 事件、`smb2_query_info`、`get_file_all_info`、原始路径申请、可能的 UTF-16 临时申请、`smbConvertToUTF16`。跟踪仅筛选关心的函数和申请大小，不统计所有内存分配。
 
-## 5. 切换到父版，复算各自启动的数据
+## 5. 切换到父提交，复算各自启动的数据
 
 目标版拿到计时和跟踪数据后，在 qemu99 执行 `unset PASSWD`，确认没有残留挂载。保留 `names` 和测试文件。qemu98 等待连接和打开文件数都归零，停止服务并卸载测试卷。
 
@@ -177,7 +183,7 @@ umount /tmp/s_test &&
 rmdir /tmp/s_test
 ```
 
-两端检查 `dmesg` 中的异常，离开工作目录，确认身份为 `root@gnu` 后分别 `poweroff`。回到 Docker 后再次核实是 `root@workspace-fedora`。在原 ai-build 终端切到第一父提交。
+两端检查 `dmesg` 中的异常，离开工作目录，确认身份为 `root@gnu` 后分别 `poweroff`。回到 Docker 后再次核实是 `root@workspace-fedora`。在原 ai-build 终端切到父提交。
 
 ```bash
 git diff --quiet && git diff --cached --quiet &&
@@ -191,11 +197,11 @@ set -o pipefail
 (cd "$work/results" && python3 -B ../summarize.py | tee verification.log)
 ```
 
-[summarize.py](summarize.py) 检查两版提交、构建及模块身份、两台虚拟机的启动 ID、时钟源、文件和卷、挂载选项、工具与程序摘要、请求计数、跟踪顺序和时间门槛。生成 `samples.tsv`、`summary.tsv`、`hyperfine.json` 和 `allocations.tsv`。表内节省时间等于父版减目标版，降幅为节省时间除以父版耗时再乘 100%。负值表示变慢。
+[summarize.py](summarize.py) 检查两版提交、构建及模块身份、两台虚拟机的启动 ID、时钟源、文件和卷、挂载选项、工具与程序摘要、请求计数、跟踪顺序和时间门槛。生成 `samples.tsv`、`summary.tsv`、`hyperfine.json` 和 `allocations.tsv`。表内节省时间等于父提交耗时减目标版耗时，降幅为节省时间除以父提交耗时再乘 100%。负值表示变慢。
 
 ## 6. 同次开机，只更换服务端模块
 
-保留父版测试后的两台虚拟机、测试卷、文件和工作目录。确保跟踪已关闭、客户端已卸载、服务端空闲。下面的操作仅适用于专用测试机。对每个编号依次执行一次以下三步。从 0 开始，每次看到 `CLOSED` 才递增 `i`，直到 9。`pair` 使用构建时输出的实际目录。
+保留父提交测试后的两台虚拟机、测试卷、文件和工作目录。确保跟踪已关闭、客户端已卸载、服务端空闲。下面的操作仅适用于专用测试机。对每个编号依次执行一次以下三步。从 0 开始，每次看到 `CLOSED` 才递增 `i`，直到 9。`pair` 使用构建时输出的实际目录。
 
 ```bash
 # qemu98
@@ -216,13 +222,13 @@ bash paired.sh finish "$i"
 
 | 编号 | 先执行 | 后执行 | 用途 |
 | --- | --- | --- | --- |
-| 0、1 | 目标版 | 父版 | 预热 |
-| 2、3 | 目标版 | 父版 | 第 1 对 |
-| 4、5 | 父版 | 目标版 | 第 2 对 |
-| 6、7 | 父版 | 目标版 | 第 3 对 |
-| 8、9 | 目标版 | 父版 | 第 4 对 |
+| 0、1 | 目标版 | 父提交 | 预热 |
+| 2、3 | 目标版 | 父提交 | 第 1 对 |
+| 4、5 | 父提交 | 目标版 | 第 2 对 |
+| 6、7 | 父提交 | 目标版 | 第 3 对 |
+| 8、9 | 目标版 | 父提交 | 第 4 对 |
 
-在 ai-build 执行以下命令复算配对结果。主测试和交替测试分别统计。`paired-summary.tsv` 的 `saved_s` 是父版、目标版各自统计量之差。`paired_saved_s` 和 `paired_saved_pct` 是先算每一对的秒数差和降幅，再分别求中位数或均值。对内差值用 [pairs.tsv](results/pairs.tsv) 逐一核查。对数少，判断方向时同时看几对变快、几对变慢。
+在 ai-build 执行以下命令复算配对结果。主测试和交替测试分别统计。`paired-summary.tsv` 的 `saved_s` 是父提交、目标版各自统计量之差。`paired_saved_s` 和 `paired_saved_pct` 是先算每一对的秒数差和降幅，再分别求中位数或均值。对内差值用 [pairs.tsv](results/pairs.tsv) 逐一核查。对数少，判断方向时同时看几对变快、几对变慢。
 
 ```bash
 (cd "$work/results" && python3 -B ../paired.py | tee paired-verification.log)
@@ -241,4 +247,4 @@ test "$(git branch --show-current)" = "$orig_branch" &&
 test "$(git rev-parse HEAD)" = "$orig_head"
 ```
 
-切回分支只恢复源码。构建目录仍对应最后编译的父版。确认三个终端各自回到空闲的 Docker shell 后用 `tmux det` 分离。
+切回分支只恢复源码。构建目录仍对应最后编译的父提交。确认三个终端各自回到空闲的 Docker shell 后用 `tmux det` 分离。

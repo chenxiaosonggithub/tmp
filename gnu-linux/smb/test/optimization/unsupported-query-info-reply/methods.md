@@ -4,13 +4,13 @@
 
 | 项目 | 值 |
 | --- | --- |
-| 目标提交 | `68ebe7f1ca986c1e3f427543e3b39232f80fbd7f` |
-| 第一父提交 | `fb8a333898bd81dad502c29d5b6da2c071a75074` |
+| 目标补丁 Subject | `smb/server: shrink compound replies for unsupported QUERY_INFO classes` |
+| 对照版本 | 父提交 |
 | 每轮操作 | `query 15 /mnt/sba 150000` |
 | 工作负载 | `FILE_ID_INFORMATION` |
 | 固定次数 N | 150,000 |
 
-`order=7` 是当前补丁顺序，`caseid=15` 是程序选择请求的固定编号。以 64 字节上限请求类型 1、类 59。ksmbd 未实现该类，Linux 每次返回 EIO。只测此错误响应。
+`order=7` 是用例表中的顺序，`caseid=15` 是程序选择请求的固定编号。以 64 字节上限请求类型 1、类 59。ksmbd 未实现该类，Linux 每次返回 EIO。只测此错误响应。
 
 使用对应版本的原生 CIFS 模块，挂载 `test`。 通过 `CIFS_QUERY_INFO` 发送包含 CREATE、QUERY_INFO 或 IOCTL、CLOSE 的复合请求。
 

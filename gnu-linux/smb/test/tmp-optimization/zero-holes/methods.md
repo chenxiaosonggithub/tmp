@@ -4,13 +4,13 @@
 
 | 项目 | 值 |
 | --- | --- |
-| 目标提交 | `edb64030de520a8eed6677e2c3fead2236994254` |
-| 第一父提交 | `0e6b7ada3b0c7a33b885d2bc2103d857e1e967ab` |
+| 目标补丁 Subject | `ksmbd: defer zero buffer allocation until the first hole` |
+| 对照版本 | 父提交 |
 | 每轮操作 | `vfs 11 /mnt/smb-noholes 70000` |
 | 工作负载 | `FSCTL_SET_SPARSE 1 + 0` |
 | 固定次数 N | 70,000 |
 
-`order=15` 是当前补丁顺序，`caseid=11` 是程序选择请求的固定编号。对已分配且无洞的 8 KiB 文件先设置再取消稀疏属性，每次 2 个 FSCTL_SET_SPARSE。用 SEEK_HOLE 和文件摘要复核。
+`order=15` 是用例表中的顺序，`caseid=11` 是程序选择请求的固定编号。对已分配且无洞的 8 KiB 文件先设置再取消稀疏属性，每次 2 个 FSCTL_SET_SPARSE。用 SEEK_HOLE 和文件摘要复核。
 
 使用对应版本的原生 CIFS 模块，挂载 `test`。 通过 `CIFS_QUERY_INFO` 发送包含 CREATE、QUERY_INFO 或 IOCTL、CLOSE 的复合请求。
 

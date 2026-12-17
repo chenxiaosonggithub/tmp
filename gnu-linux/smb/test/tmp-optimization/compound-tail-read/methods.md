@@ -4,13 +4,13 @@
 
 | 项目 | 值 |
 | --- | --- |
-| 目标提交 | `c5552458be9942420a82d008b9ec25abdac88f99` |
-| 第一父提交 | `68ebe7f1ca986c1e3f427543e3b39232f80fbd7f` |
+| 目标补丁 Subject | `ksmbd: skip the payload reservation for a final compound READ` |
+| 对照版本 | 父提交 |
 | 每轮操作 | `compound qread256 180000` |
 | 工作负载 | `FILE_BASIC_INFORMATION + READ 256 KiB` |
 | 固定次数 N | 180,000 |
 
-`order=8` 是当前补丁顺序，`caseid=6` 是程序选择请求的固定编号。定长 FILE_BASIC_INFORMATION 后接 256 KiB READ。检查末项短读返回完整的 4,096 个 A。只减少主响应预留，另行分配的数据缓冲区不计入节省量。
+`order=8` 是用例表中的顺序，`caseid=6` 是程序选择请求的固定编号。定长 FILE_BASIC_INFORMATION 后接 256 KiB READ。检查末项短读返回完整的 4,096 个 A。只减少主响应预留，另行分配的数据缓冲区不计入节省量。
 
 挂载 `test`。两版加载同一份[复合请求测试模块](compound-client.diff)，只在 `/mnt/smb-compound-bench` 上构造指定组合。普通文件操作难以固定发出相同的请求链。
 

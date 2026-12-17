@@ -13,7 +13,7 @@ dest=$(realpath -m -- "$1")
 cd "$src"
 mkdir -- "$dest"
 mkdir -- "$dest/results"
-files=(case.conf client.sh server.sh measure.py summarize.py "$program.c"
+files=(case.conf "$common/cases.tsv" client.sh server.sh measure.py summarize.py "$program.c"
        "$common/record-build.sh" "$common/trace.sh" "$common/report.py")
 if [[ $kind != cifs ]]; then
     files+=("$common/test-modules.sh" "$kind-client.diff")

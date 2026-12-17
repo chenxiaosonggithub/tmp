@@ -15,7 +15,7 @@ work=$(mktemp -d "$PWD/x86_64-build/smb.XXXXXXXX") && d="$work/case"
 bash "$src/prepare.sh" "$d" && echo "/tmp/9p/${work##*/}/case"
 ```
 
-[prepare.sh](prepare.sh) 将软链接解引用，只复制该用例的源码、脚本和配置。不要把旧的日志、模块或汇总表拷入工作目录。两台虚拟机均应能读写该目录。以下命令按终端分段执行，检查每步返回值，失败先排查，避免带着上轮的结果继续。
+[prepare.sh](prepare.sh) 将软链接解引用，复制该用例的源码、脚本、配置和[用例表](cases.tsv)。生成 Markdown 报告时，`report.py` 按固定的用例编号 `caseid` 在表中查找对应的 Subject。不要把旧的日志、模块或汇总表拷入工作目录。两台虚拟机均应能读写该目录。以下命令按终端分段执行，检查每步返回值，失败先排查，避免带着上轮的结果继续。
 
 ## 选择内核
 
@@ -26,7 +26,7 @@ bash "$d/record-build.sh" smoke
 if [[ -f "$d/test-modules.sh" ]]; then bash "$d/test-modules.sh"; fi
 ```
 
-**正式对照**使用另一个新工作目录。先保存当前分支和提交，核对 [case.conf](../short-name-reply/case.conf) 中的两版关系。以下变量来自所选补丁的工作目录。
+**正式对照**使用另一个新工作目录。先保存当前分支和提交，再核对 [case.conf](../short-name-reply/case.conf) 中的目标提交与父提交的关系。以下变量来自所选补丁的工作目录。
 
 ```bash
 orig_branch=$(git symbolic-ref --short HEAD) && orig_head=$(git rev-parse HEAD)
@@ -134,7 +134,7 @@ if [[ $tag == target ]]; then op=stop; fi
 bash server.sh "$tag" "$op" > "results/$tag-stop.log" 2>&1 && cat "results/$tag-stop.log"
 ```
 
-`stop` 停止服务并卸载，保留文件供下一版 `reuse`。`cleanup` 还会在校验 inode 和文件内容后删除本例的文件。两台虚拟机分别确认 `root@gnu` 后再 `poweroff`，等返回 Docker 并核对身份。只检查脚本到此结束。正式对照做完目标版后回到 ai-build，设 `tag=parent` 再构建和测试父版。
+`stop` 停止服务并卸载，保留文件供下一版 `reuse`。`cleanup` 还会在校验 inode 和文件内容后删除本例的文件。两台虚拟机分别确认 `root@gnu` 后再 `poweroff`，等返回 Docker 并核对身份。只检查脚本到此结束。正式对照做完目标版后回到 ai-build，设 `tag=parent` 再构建和测试父提交。
 
 ## 正式结果汇总和恢复
 
@@ -147,8 +147,8 @@ git checkout "$orig_branch" &&
     test "$(git rev-parse HEAD)" = "$orig_head"
 ```
 
-[summarize.py](summarize.py) 核对第一父提交、两端重启、`7.4.0-rc6+`、内核及配置摘要、模块 Build ID、服务端配置、同一测试文件、挂载选项、客户端程序和各轮请求数。输出 `results/samples.tsv` 和 `results/summary.tsv`。[report.py](report.py) 直接检查同一批日志并输出 Markdown。若需恢复分支顶端的构建产物，恢复源码后在 ai-build 重新执行 `bash ../x86_64-build.sh all` 并检查四阶段日志。空闲 Docker 终端使用 `tmux det` 分离。
+[summarize.py](summarize.py) 核对父提交、两端重启、`7.4.0-rc6+`、内核及配置摘要、模块 Build ID、服务端配置、同一测试文件、挂载选项、客户端程序和各轮请求数。输出 `results/samples.tsv` 和 `results/summary.tsv`。[report.py](report.py) 直接检查同一批日志并输出 Markdown。若需恢复分支顶端的构建产物，恢复源码后在 ai-build 重新执行 `bash ../x86_64-build.sh all` 并检查四阶段日志。空闲 Docker 终端使用 `tmux det` 分离。
 
 ## 局部检查
 
-在内核仓库根目录执行 `bash /home/chenxiaosong/code/tmp/gnu-linux/smb/test/optimization/common/check-local.sh`，也可追加 `sizing`、`names`、`zero`、`compress` 或 `stream`。需要 Git、make、GCC、Python 3、ASan、UBSan 和内核生成头文件所需的构建工具。`sizing` 比较整组基线和顶端，`names` 验证顶端，其他检查读取对应的父版和目标版。测试使用替身模拟分配和文件操作，临时产物在脚本结束时清除。
+在内核仓库根目录执行 `bash /home/chenxiaosong/code/tmp/gnu-linux/smb/test/optimization/common/check-local.sh`，也可追加 `sizing`、`names`、`zero`、`compress` 或 `stream`。需要 Git、make、GCC、Python 3、ASan、UBSan 和内核生成头文件所需的构建工具。`sizing` 比较整组基线和顶端，`names` 验证顶端，其他检查读取对应的父提交和目标提交。测试使用替身模拟分配和文件操作，临时产物在脚本结束时清除。

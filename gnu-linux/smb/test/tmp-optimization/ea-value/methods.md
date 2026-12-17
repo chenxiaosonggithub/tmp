@@ -4,13 +4,13 @@
 
 | 项目 | 值 |
 | --- | --- |
-| 目标提交 | `cada7289ed9c36e97ffbd6251728e28c6d4b46a0` |
-| 第一父提交 | `ed1c750b75cfb869588b706da12d42e034299544` |
+| 目标补丁 Subject | `ksmbd: read extended attribute values directly into the reply` |
+| 对照版本 | 父提交 |
 | 每轮操作 | `query 14 /mnt/smb-ea 165000` |
 | 工作负载 | `user.bench` |
 | 固定次数 N | 165,000 |
 
-`order=10` 是当前补丁顺序，`caseid=14` 是程序选择请求的固定编号。每次 fgetxattr 读取 user.bench 的 3,072 个 E。检查内容和服务端 QUERY_INFO 请求数。
+`order=10` 是用例表中的顺序，`caseid=14` 是程序选择请求的固定编号。每次 fgetxattr 读取 user.bench 的 3,072 个 E。检查内容和服务端 QUERY_INFO 请求数。
 
 使用对应版本的原生 CIFS 模块，挂载 `test`。
 

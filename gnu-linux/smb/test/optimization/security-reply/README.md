@@ -2,7 +2,7 @@
 
 **Subject** `smb/server: use a small reply buffer for standalone security queries` · [补丁索引](../README.md)
 
-2026-12-15 · Fedora QEMU · SMB 3.1.1 · `39e8d2de5930` 对比 `4cc13d33ef90`
+2026-12-15 · Fedora QEMU · SMB 3.1.1 · 目标提交对比父提交
 
 在本次 65,536 次读取的批量测试中，优化后 small 的中位耗时降低 **57.67%（nounix）和 58.49%（posix）**，large 降低 **52.52%（nounix）和 53.95%（posix）**。40 次正式计时全部成功，范围为 10.997 至 37.713 秒。同一组内，优化后最慢的一次仍快于父提交最快的一次。
 
@@ -24,7 +24,7 @@
 | posix | small（96 B） | 33.705 | 13.205 | -20.500 | -60.82% |
 | posix | large（660 B） | 34.863 | 14.783 | -20.080 | -57.60% |
 
-每行均以相同挂载方式、相同文件的第一父提交为基线。差值为优化提交减去父提交，耗时变化为差值除以父提交耗时。先用未舍入的数据计算，再按表中精度显示。两种挂载方式分时段测试，且每组仅 5 次，虚拟机调度和主机负载会影响绝对耗时。结果适合判断这次优化在两种模式下是否有效，无法单凭这次对比确定哪种挂载方式更快。
+每行均以相同挂载方式、相同文件的父提交为基线。差值为优化提交减去父提交，耗时变化为差值除以父提交耗时。先用未舍入的数据计算，再按表中精度显示。两种挂载方式分时段测试，且每组仅 5 次，虚拟机调度和主机负载会影响绝对耗时。结果适合判断这次优化在两种模式下是否有效，无法单凭这次对比确定哪种挂载方式更快。
 
 ## 每轮耗时（秒）
 
@@ -43,12 +43,12 @@
 
 - 两种挂载方式和两个版本的 ACL 字节数与 SHA-256 一致。试跑时每个文件参数触发两次查询。每组预热 1 次、正式计时 5 次，对应 786,432 次 ACL 查询。包括额外查询在内，四次启动中 small 的 QueryInfos 增量均为 786,444，Creates 和 Closes 各 12 次。large 的 QueryInfos 增量均为 786,445，Creates 和 Closes 各 13 次。这三类请求均无失败，客户端无重连。服务端全局 error 计数在每次试跑后均为 2，正式计时期间没有增加。
 - 构建通过 `bash ~/ssh-from-ai.sh 1` 连接远程 `ai-build` 会话，使用 `chenxiaosong@workspace-fedora` 的 `/home/chenxiaosong/code/kernel-for-ai`。本地 `~/code` 指向 `virtio/code/`，用于访问同一工作树和整理结果。见 [POSIX 两轮编译命令](build-commands.txt) 和 [远程编译环境](build-environment.txt)。
-- 四次编译使用相同配置、相同内核镜像和相同 CIFS 模块。ksmbd 按模块构建，已逐次核对加载的模块 Build ID，优化提交为 `7678589f79c3a7f97760f5e3954d335fef61e324`，父提交为 `0571aa7a733e4650dd24a99e58535a6eca04dce2`。
+- 四次编译使用相同配置、相同内核镜像和相同 CIFS 模块。ksmbd 按模块构建，已逐次核对加载的模块 Build ID，按目标提交、父提交的顺序分别为 `7678589f79c3a7f97760f5e3954d335fef61e324` 和 `0571aa7a733e4650dd24a99e58535a6eca04dce2`。
 - 部分虚拟机启动时出现 clocksource watchdog 远端 CPU 读取超时提示，计时前后时钟源均为 kvm-clock。关机时 QEMU 报告 qemu-ifdown 返回 256，新启动后均确认网络和挂载正常。客户端挂载 POSIX 时提示该扩展为实验性功能。
 
 ## 测试环境和方法
 
-- 在同一工作树上，以 `bash ../x86_64-build.sh all` 分别构建优化提交 `39e8d2de5930c68f095d41eeb68045447399d6e9` 和第一父提交 `4cc13d33ef90859953785768be251717dcbc8cb6`。两种模式均先测优化提交再测父提交，每次都重新启动两台 Fedora QEMU 虚拟机。
+- 在同一工作树上，以 `bash ../x86_64-build.sh all` 分别构建优化提交和父提交。两种模式均先测优化提交再测父提交，每次都重新启动两台 Fedora QEMU 虚拟机。
 - qemu99 为客户端（192.168.53.108），qemu98 为 ksmbd 服务端（192.168.53.107）。两端使用 4 个 vCPU、`kvm-clock` 和内核 `7.4.0-rc6+`。服务端沿用同一份配置，`test` 共享指向 ext4 上的 `/tmp/s_test`。客户端使用 `vers=3.1.1,nohandlecache,username=root`，另加 `nounix` 或 `posix`，实际挂载的缓存模式均为 `cache=strict`。
 - `findmnt` 输出的独立字段 `posix` 对应当前共享的 `tcon->posix_extensions`。核对时按完整选项匹配，排除 `mapposix` 和 `posixpaths`。两次 POSIX 挂载还记录了 `Dialect 0x311 posix`。
 - 两个空文件均采用基本权限 0644。`large` 额外添加 17 个用户 ACL，UID 30001 至 30017，权限均为 `---`。分别对返回的安全描述符校验长度和 SHA-256。
@@ -92,4 +92,4 @@ jq '.[] | {mount,command,median,mean}' "$results/summary.json"
 - `summary.json` 保存未舍入的汇总值和原始样本。`summary.csv` 方便导入表格。`counts.txt` 保存预热加五次正式测量的客户端计数增量。
 - 可在本次归档根目录运行 `bash verify.sh`，检查构建和启动记录、ACL 一致性、挂载选项、退出状态及统计结果。此脚本用于验证随包附带的原始记录，重新测得的数据直接使用 `bash bench.sh compare` 汇总。
 
-测试结束后已卸载共享并清理测试文件。原分支 `for-ai` 和 HEAD `39e8d2de5930` 已恢复，构建产物及两台 VM 中加载的模块仍对应最后一次构建的父提交。
+测试结束后已卸载共享并清理测试文件。原分支 `for-ai` 和 HEAD 已恢复，构建产物及两台 VM 中加载的模块仍对应最后一次构建的父提交。

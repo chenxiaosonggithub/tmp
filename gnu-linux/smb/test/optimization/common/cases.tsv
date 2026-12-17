@@ -1,16 +1,16 @@
-order	path	new_commit	new_parent	old_case	old_commit	old_parent	workload	iterations
-1	optimization/short-name-reply	d9b7ad817dcda17ff41a32466a80d5eccc686565	b624dc8dfa9f7d2b09e8670a2ef0018892396822	1	d9b7ad817dcda17ff41a32466a80d5eccc686565	b624dc8dfa9f7d2b09e8670a2ef0018892396822	FS_ATTRIBUTE_INFORMATION	165000
-2	optimization/normalized-name-reply	46fbd4683f555b7389966d2dc9a3a57ff2513f9c	d9b7ad817dcda17ff41a32466a80d5eccc686565	2	46fbd4683f555b7389966d2dc9a3a57ff2513f9c	d9b7ad817dcda17ff41a32466a80d5eccc686565	FILE_NORMALIZED_NAME_INFORMATION	160000
-3	optimization/compound-security-reply	b5c93791d361d1434b80f1b0ff012c3aa20df183	46fbd4683f555b7389966d2dc9a3a57ff2513f9c	4	f9c67f56d490ad17192e61684e3e79d61d47564f	6bdaf692d7d4a2eaedb89ca8e3c6033dd465f530	OWNER + GROUP + DACL	155000
-4	optimization/fixed-compound-reply	75882bc1b086e00391b248e765f6475baf2a43ee	b5c93791d361d1434b80f1b0ff012c3aa20df183	5	1187f86025343bf1a8a455463497f087703fed6e	f9c67f56d490ad17192e61684e3e79d61d47564f	FLUSH + FLUSH	105000
-5	optimization/unsupported-fsctl-reply	fe76f0050e3faf7ece8cee118ba092c1a4635a92	75882bc1b086e00391b248e765f6475baf2a43ee	8	39f0aa74f5343ee9fc607025ec211dede742a5a9	3476dea5b8d3e9930cbbfe5b196c0d2b87cd8ce9	FSCTL_LMR_REQUEST_RESILIENCY	165000
-6	optimization/five-command-reply	fb8a333898bd81dad502c29d5b6da2c071a75074	fe76f0050e3faf7ece8cee118ba092c1a4635a92	9	0b6cf5acae8f66ef3924e134818afbdd5720abc1	39f0aa74f5343ee9fc607025ec211dede742a5a9	5 x FILE_BASIC_INFORMATION	180000
-7	optimization/unsupported-query-info-reply	68ebe7f1ca986c1e3f427543e3b39232f80fbd7f	fb8a333898bd81dad502c29d5b6da2c071a75074	15	e9220870f956aa6db68bfc8d395613b2042f4117	8ddd8371c03b520d3524a3b2d61c910bd8e556f3	FILE_ID_INFORMATION	150000
-8	tmp-optimization/compound-tail-read	c5552458be9942420a82d008b9ec25abdac88f99	68ebe7f1ca986c1e3f427543e3b39232f80fbd7f	6	75d9f15bd0681781b61b70bac0bfa10e7184af49	1187f86025343bf1a8a455463497f087703fed6e	FILE_BASIC_INFORMATION + READ 256 KiB	180000
-9	tmp-optimization/snapshot-reparse-reply	ed1c750b75cfb869588b706da12d42e034299544	c5552458be9942420a82d008b9ec25abdac88f99	7	3476dea5b8d3e9930cbbfe5b196c0d2b87cd8ce9	75d9f15bd0681781b61b70bac0bfa10e7184af49	FSCTL_SRV_ENUM_SNAPS	175000
-10	tmp-optimization/ea-value	cada7289ed9c36e97ffbd6251728e28c6d4b46a0	ed1c750b75cfb869588b706da12d42e034299544	14	8ddd8371c03b520d3524a3b2d61c910bd8e556f3	9bddc66e0a79488e2055449e3ad56b10886dff84	user.bench	165000
-11	tmp-optimization/compression-sample	0a016cf8a9481f474458f4a278d6aa37aeddfd45	cada7289ed9c36e97ffbd6251728e28c6d4b46a0	12	a1f046b82deac25105df9cc7ae7755c207dd2a50	989b650576eec762e2d9a872dde4e4c149651139	compress 4 MiB	2900
-12	tmp-optimization/short-file-all-reply	1e8d610c863ad54a5008e2b2918b95fd96036c57	0a016cf8a9481f474458f4a278d6aa37aeddfd45	3	6bdaf692d7d4a2eaedb89ca8e3c6033dd465f530	46fbd4683f555b7389966d2dc9a3a57ff2513f9c	FILE_ALL_INFORMATION	170000
-13	tmp-optimization/stream-read	16184af0ca961054ec77c58afbe9d730104d4215	1e8d610c863ad54a5008e2b2918b95fd96036c57	13	9bddc66e0a79488e2055449e3ad56b10886dff84	a1f046b82deac25105df9cc7ae7755c207dd2a50	ADS read 4 MiB	115000
-14	tmp-optimization/zero-data	0e6b7ada3b0c7a33b885d2bc2103d857e1e967ab	16184af0ca961054ec77c58afbe9d730104d4215	10	73a76972e6054135b1d435b62925ef88caf49f10	0b6cf5acae8f66ef3924e134818afbdd5720abc1	FSCTL_SET_ZERO_DATA	165000
-15	tmp-optimization/zero-holes	edb64030de520a8eed6677e2c3fead2236994254	0e6b7ada3b0c7a33b885d2bc2103d857e1e967ab	11	989b650576eec762e2d9a872dde4e4c149651139	73a76972e6054135b1d435b62925ef88caf49f10	FSCTL_SET_SPARSE 1 + 0	70000
+order	path	subject	old_case	workload	iterations
+1	optimization/short-name-reply	smb/server: use small compound replies for short name queries	1	FS_ATTRIBUTE_INFORMATION	165000
+2	optimization/normalized-name-reply	smb/server: bound normalized name replies by OutputBufferLength	2	FILE_NORMALIZED_NAME_INFORMATION	160000
+3	optimization/compound-security-reply	smb/server: bound compound replies for security queries	4	OWNER + GROUP + DACL	155000
+4	optimization/fixed-compound-reply	smb/server: reserve small buffers for fixed-size replies in compounds	5	FLUSH + FLUSH	105000
+5	optimization/unsupported-fsctl-reply	smb/server: use small error replies for unsupported FSCTLs	8	FSCTL_LMR_REQUEST_RESILIENCY	165000
+6	optimization/five-command-reply	smb/server: size five-command compounds for reparse point queries	9	5 x FILE_BASIC_INFORMATION	180000
+7	optimization/unsupported-query-info-reply	smb/server: shrink compound replies for unsupported QUERY_INFO classes	15	FILE_ID_INFORMATION	150000
+8	tmp-optimization/compound-tail-read	ksmbd: skip the payload reservation for a final compound READ	6	FILE_BASIC_INFORMATION + READ 256 KiB	180000
+9	tmp-optimization/snapshot-reparse-reply	ksmbd: use small replies for snapshot and reparse point queries	7	FSCTL_SRV_ENUM_SNAPS	175000
+10	tmp-optimization/ea-value	ksmbd: read extended attribute values directly into the reply	14	user.bench	165000
+11	tmp-optimization/compression-sample	cifs: size the compression sample buffer for alternate blocks	12	compress 4 MiB	2900
+12	tmp-optimization/short-file-all-reply	ksmbd: limit compound FILE_ALL_INFORMATION replies to the output size	3	FILE_ALL_INFORMATION	170000
+13	tmp-optimization/stream-read	ksmbd: reuse the stream xattr buffer for READ replies	13	ADS read 4 MiB	115000
+14	tmp-optimization/zero-data	ksmbd: size the zero buffer to the FSCTL_SET_ZERO_DATA range	10	FSCTL_SET_ZERO_DATA	165000
+15	tmp-optimization/zero-holes	ksmbd: defer zero buffer allocation until the first hole	11	FSCTL_SET_SPARSE 1 + 0	70000

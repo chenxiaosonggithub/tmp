@@ -4,13 +4,13 @@
 
 | 项目 | 值 |
 | --- | --- |
-| 目标提交 | `ed1c750b75cfb869588b706da12d42e034299544` |
-| 第一父提交 | `c5552458be9942420a82d008b9ec25abdac88f99` |
+| 目标补丁 Subject | `ksmbd: use small replies for snapshot and reparse point queries` |
+| 对照版本 | 父提交 |
 | 每轮操作 | `query 7 /mnt/sba 175000` |
 | 工作负载 | `FSCTL_SRV_ENUM_SNAPS` |
 | 固定次数 N | 175,000 |
 
-`order=9` 是当前补丁顺序，`caseid=7` 是程序选择请求的固定编号。FSCTL_SRV_ENUM_SNAPS 返回 16 字节的空快照列表。
+`order=9` 是用例表中的顺序，`caseid=7` 是程序选择请求的固定编号。FSCTL_SRV_ENUM_SNAPS 返回 16 字节的空快照列表。
 
 使用对应版本的原生 CIFS 模块，挂载 `test`。 通过 `CIFS_QUERY_INFO` 发送包含 CREATE、QUERY_INFO 或 IOCTL、CLOSE 的复合请求。
 

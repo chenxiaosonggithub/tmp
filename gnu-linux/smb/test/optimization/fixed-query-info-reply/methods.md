@@ -1,23 +1,31 @@
 # 复测定长 QUERY_INFO 的耗时
 
-使用两台 x86-64 Fedora QEMU 虚拟机，qemu99 运行 Linux CIFS，qemu98 运行 ksmbd。先测 `c8bb12197583`，再测第一父提交 `e27284baeb30`。每版先挂载 `nounix`，再挂载 `posix`。每次挂载依次测容量和文件基本属性。每组完整预热 1 轮、正式计时 5 轮，每轮串行查询同一文件 120,000 次。
+使用两台 x86-64 Fedora QEMU 虚拟机，qemu99 运行 Linux CIFS，qemu98 运行 ksmbd。先测目标提交，再测父提交。每版先挂载 `nounix`，再挂载 `posix`。每次挂载依次测容量和文件基本属性。每组完整预热 1 轮、正式计时 5 轮，每轮串行查询同一文件 120,000 次。
 
 ## 1. 准备工作目录和内核
 
-将本目录的 `*.sh`、`query.c`、`summarize.py` 复制到三端均能访问的空目录，创建 `results/`。工作目录位于被测 SMB 共享之外。以下 `work` 取实测路径，复测时使用新目录。需要 Bash、GCC、cifs-utils、util-linux、coreutils、awk、hyperfine、jq、Python 3 和支持函数跟踪及 kmem 事件的 tracefs。
+下列命令在测试目录旁新建工作目录，复制脚本和查询程序，按 Subject 定位目标提交并解析父提交。`sed` 只更新 `summarize.py` 副本中的预期版本。确保构建机和两台虚拟机都能访问该目录，且目录位于被测 SMB 共享之外。需要 Bash、GCC、cifs-utils、util-linux、coreutils、awk、hyperfine、jq、Python 3 和支持函数跟踪及 kmem 事件的 tracefs。
 
-在 ai-build 终端执行如下命令。确认 Git 检查与切换成功后继续。
+在 ai-build 终端使用包含该补丁的内核分支。确认 Git 检查与切换成功后继续。
 
 ```bash
-work=/home/chenxiaosong/code/tmp/gnu-linux/smb/test/optimization/fixed-query-info-reply
+src=/home/chenxiaosong/code/tmp/gnu-linux/smb/test/optimization/fixed-query-info-reply
+work=$(mktemp -d "$src/../fixed-query-run.XXXXXX") &&
+mkdir "$work/results" &&
+cp "$src"/*.sh "$src"/query.c "$src"/summarize.py "$work/" &&
+echo "work=$work" &&
 cd /home/chenxiaosong/code/kernel-for-ai &&
 orig_branch=$(git symbolic-ref --short HEAD) &&
 orig_head=$(git rev-parse HEAD) &&
-target=$(git rev-parse --verify 'c8bb12197583bca106dc9120d35d876f8316cc47^{commit}') &&
+subject='smb/server: bound compound replies for fixed-size QUERY_INFO classes' &&
+target=$(git log -1 --format=%H --fixed-strings --grep="$subject" HEAD) &&
+test -n "$target" && test "$(git show -s --format=%s "$target")" = "$subject" &&
 parent=$(git rev-parse --verify "$target^1") &&
 git diff --quiet && git diff --cached --quiet &&
 git diff --stat "$parent" "$target" &&
-git checkout --detach "$target"
+sed -E -i -e "s/(\"target\": \")[0-9a-f]{40}/\1$target/" \
+          -e "s/(\"parent\": \")[0-9a-f]{40}/\1$parent/" "$work/summarize.py" &&
+git checkout --detach "$target" &&
 v=target
 ```
 
@@ -48,10 +56,10 @@ rc=$?
 编译通过后，在 Docker 的 qemu99 和 qemu98 终端分别到 `/home/chenxiaosong/qemu-kernel/vm/99.fedora/` 和 `98.fedora/` 执行 `bash start.sh`。两台虚拟机都以 root 登录，核实地址、版本与内核 notes。两次构建的版本字符串相同，还要核实已加载模块的 Build ID。
 
 ```bash
-# 两台虚拟机都执行，父版改为 v=parent
+# 两台虚拟机都执行，父提交改为 v=parent
 v=target
 set -o pipefail
-work=/home/chenxiaosong/code/tmp/gnu-linux/smb/test/optimization/fixed-query-info-reply
+read -r -p 'work=' work
 cd "$work" && uname -r && ip -4 -br addr show dev ens2 && sha256sum /sys/kernel/notes
 ```
 
@@ -141,9 +149,9 @@ bash trace-server.sh 2>&1 | tee "results/$v-$mode-trace.log"
 
 [trace-server.sh](trace-server.sh) 仅在独立 tracefs 实例中启用函数跟踪与 `kmem:kmalloc` 事件。检查每次分配及后续三条命令都落在同一工作线程上，后十次还须进入 `get_file_basic_info()`。跟踪窗口不含挂载和本地文件描述符的打开与关闭。
 
-## 5. 切换到父版、清理和复算
+## 5. 切换到父提交、清理和复算
 
-在 qemu98 确认无其他连接。目标版结束时保留测试文件和 `name`。父版全部完成，核对数据无误后才清理它们。两版都停止服务并卸载测试卷。
+在 qemu98 确认无其他连接。目标版结束时保留测试文件和 `name`。父提交全部完成，核对数据无误后才清理它们。两版都停止服务并卸载测试卷。
 
 ```bash
 if [[ $v == parent ]]; then
@@ -163,18 +171,18 @@ git checkout --detach "$parent" &&
 v=parent
 ```
 
-按步骤 1 的同一方法编译并检查父版。重新启动相同的两台虚拟机，设 `v=parent`，重复步骤 2～5。父版只复用文件。
+按步骤 1 的同一方法编译并检查父提交。重新启动相同的两台虚拟机，设 `v=parent`，重复步骤 2～5。父提交只复用文件。
 
-在本目录执行以下命令，可直接用附带日志复算。脚本核验构建和运行中的模块、挂载选项、测试文件、逐轮返回值、CIFS 计数、服务端计数及跟踪结果。服务端附加计数和文件属性预期值来自本次环境，其他环境须先检查对照日志。
+在新工作目录执行以下命令。复算历史日志时，使用原脚本和对应的日志。脚本核验构建和运行中的模块、挂载选项、测试文件、逐轮返回值、CIFS 计数、服务端计数及跟踪结果。服务端附加计数和文件属性预期值来自本次环境，其他环境须先检查对照日志。
 
 ```bash
 set -o pipefail
 (cd results && python3 ../summarize.py | tee verification.log)
 ```
 
-`samples.tsv` 中第 0 轮为预热，第 1～5 轮参与统计。仅在挂载方式和查询类别均相同的组合内比较。节省秒数为父版减目标版，降幅为节省秒数除以父版耗时再乘 100%。
+`samples.tsv` 中第 0 轮为预热，第 1～5 轮参与统计。仅在挂载方式和查询类别均相同的组合内比较。节省秒数为父提交减目标版，降幅为节省秒数除以父提交耗时再乘 100%。
 
-完成对比后，在原构建终端恢复分支。构建产物仍为父版。
+完成对比后，在原构建终端恢复分支。构建产物仍对应父提交。
 
 ```bash
 git checkout "$orig_branch" &&

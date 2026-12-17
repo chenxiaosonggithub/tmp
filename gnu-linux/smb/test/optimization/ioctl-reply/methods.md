@@ -6,12 +6,14 @@
 
 ## 1. 构建，重启两台虚拟机
 
-先在构建终端进入 `kernel-for-ai`，保存原分支和提交。先测目标版，再测它的第一父提交。
+先在构建终端进入 `kernel-for-ai`，保存原分支和提交。先测目标版，再测父提交。
 
 ```bash
 orig_branch=$(git symbolic-ref --short HEAD) &&
 orig_head=$(git rev-parse HEAD) &&
-target=db3927af43fd6af6c3a5245f94f5df13b1fe6d08 &&
+subject='smb/server: bound variable IOCTL replies by MaxOutputResponse' &&
+target=$(git log -1 --format=%H --fixed-strings --grep="$subject" HEAD) &&
+test -n "$target" && test "$(git show -s --format=%s "$target")" = "$subject" &&
 parent=$(git rev-parse "$target^1") &&
 git diff --quiet && git diff --cached --quiet &&
 git checkout --detach "$target" &&
@@ -27,7 +29,7 @@ for f in x86_64-build/fs/smb/{client/cifs,server/ksmbd}.ko; do
 done
 ```
 
-两台机上测目标版时均设置 `v=target`，测父版时均设置 `v=parent`。
+两台机上测目标版时均设置 `v=target`，测父提交时均设置 `v=parent`。
 
 ## 2. 启动服务端
 
@@ -60,7 +62,7 @@ if [[ $v == target ]]; then
 fi
 ```
 
-[client.sh](client.sh) 用 `mktemp -d` 新建独立目录并把目录名保存在工作目录的 `name`。先写满 3 MiB 的 A，再用 `fallocate -p` 对首尾各 1 MiB 打洞。后续每次挂载都校验 SHA-256 和两个 seek 偏移，用 `filefrag -v` 记录布局。父版保留并读取同一个文件。
+[client.sh](client.sh) 用 `mktemp -d` 新建独立目录并把目录名保存在工作目录的 `name`。先写满 3 MiB 的 A，再用 `fallocate -p` 对首尾各 1 MiB 打洞。后续每次挂载都校验 SHA-256 和两个 seek 偏移，用 `filefrag -v` 记录布局。父提交保留并读取同一个文件。
 
 服务端可用以下命令检查 inode、数据及测试前计数。确认此时无其他客户端。
 
@@ -120,7 +122,7 @@ bash trace-server.sh | tee "$v-$mode-trace.log"
 
 ## 5. 清理、切换版本和汇总
 
-qemu99 在目标版保留测试文件。父版完成跟踪后才删除本次创建的文件和空目录。两版均检查已经卸载。
+qemu99 在目标版保留测试文件。父提交完成跟踪后才删除本次创建的文件和空目录。两版均检查已经卸载。
 
 ```bash
 if [[ $v == parent ]]; then
@@ -141,9 +143,9 @@ rmdir /tmp/s_test
 
 目标版完成后，在原构建终端执行 `git checkout --detach "$parent" && bash ../x86_64-build.sh all`。检查构建，重启两台虚拟机，切换到 `v=parent`，复用工作目录，重复第 2 至 5 步。
 
-在工作目录执行 `bash summarize.sh collect`，合并所有轮次和 hyperfine JSON，检查样本数、耗时、IOCTL 计数、失败数、FLUSH 和退出码，计算中位数及均值。用已合并的数据复算时执行 `bash summarize.sh`。正值表示节省时间，百分比以父版为分母。
+在工作目录执行 `bash summarize.sh collect`，合并所有轮次和 hyperfine JSON，检查样本数、耗时、IOCTL 计数、失败数、FLUSH 和退出码，计算中位数及均值。用已合并的数据复算时执行 `bash summarize.sh`。正值表示节省时间，百分比以父提交为分母。
 
-比较完成后，在原构建终端恢复分支和 HEAD。构建目录仍保留父版产物。
+比较完成后，在原构建终端恢复分支和 HEAD。构建目录仍保留父提交产物。
 
 ```bash
 git checkout "$orig_branch" &&

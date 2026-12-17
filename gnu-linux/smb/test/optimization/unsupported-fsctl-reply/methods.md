@@ -4,13 +4,13 @@
 
 | 项目 | 值 |
 | --- | --- |
-| 目标提交 | `fe76f0050e3faf7ece8cee118ba092c1a4635a92` |
-| 第一父提交 | `75882bc1b086e00391b248e765f6475baf2a43ee` |
+| 目标补丁 Subject | `smb/server: use small error replies for unsupported FSCTLs` |
+| 对照版本 | 父提交 |
 | 每轮操作 | `query 8 /mnt/sba 165000` |
 | 工作负载 | `FSCTL_LMR_REQUEST_RESILIENCY` |
 | 固定次数 N | 165,000 |
 
-`order=5` 是当前补丁顺序，`caseid=8` 是程序选择请求的固定编号。FSCTL_LMR_REQUEST_RESILIENCY，每次得到预期的 EOPNOTSUPP。测的是拒绝请求的开销。
+`order=5` 是用例表中的顺序，`caseid=8` 是程序选择请求的固定编号。FSCTL_LMR_REQUEST_RESILIENCY，每次得到预期的 EOPNOTSUPP。测的是拒绝请求的开销。
 
 使用对应版本的原生 CIFS 模块，挂载 `test`。 通过 `CIFS_QUERY_INFO` 发送包含 CREATE、QUERY_INFO 或 IOCTL、CLOSE 的复合请求。
 

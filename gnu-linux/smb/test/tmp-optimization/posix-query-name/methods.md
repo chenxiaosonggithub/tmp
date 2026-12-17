@@ -1,10 +1,10 @@
 # 复测 ksmbd 短 POSIX 文件名查询耗时
 
-qemu99 上的 Linux CIFS 客户端在已打开文件上串行执行 200,000 次强制属性刷新，qemu98 上的 ksmbd 回答每次查询。每种挂载先完整预热 1 轮，再测 5 轮。只比较同一挂载方式下的目标版和父版。
+qemu99 上的 Linux CIFS 客户端在已打开文件上串行执行 200,000 次强制属性刷新，qemu98 上的 ksmbd 回答每次查询。每种挂载先完整预热 1 轮，再测 5 轮。只比较同一挂载方式下的目标版和父提交。
 
 ## 1. 准备和构建
 
-将本目录的 `*.sh`、`query.c`、`summarize.py` 复制到构建机和两台虚拟机都能访问的新目录，创建空的 `results/`。工作目录位于被测 SMB 共享之外。以下 `work` 为本次路径，复测时在三端换成新目录，避免覆盖数据。需要 Bash、GCC、cifs-utils、util-linux、coreutils、awk、hyperfine、jq、Python 3 和支持函数跟踪及 kmem 事件的 tracefs。
+以下命令将脚本和查询程序复制到新的工作目录，避免覆盖已有数据。确保构建机和两台虚拟机都能访问该目录，且目录位于被测 SMB 共享之外。需要 Bash、GCC、cifs-utils、util-linux、coreutils、awk、hyperfine、jq、Python 3 和支持函数跟踪及 kmem 事件的 tracefs。
 
 用三个本地交互终端分别执行 `bash ~/ssh-from-ai.sh 1`、`bash ~/ssh-from-ai.sh 2`、`bash ~/ssh-from-ai.sh 3`，对应 ai-build、qemu99 客户端、qemu98 服务端。用下列命令确认各终端的身份和环境。
 
@@ -14,16 +14,26 @@ printf '%s@%s\n' "$(id -un)" "$(hostname)"
 
 在 ai-build 的 `chenxiaosong@workspace-fedora` 上操作。若有已跟踪改动或切换失败，保留现场并停止。
 
+在包含该补丁的内核分支上执行以下命令，按完整 Subject 定位目标提交并解析父提交。`sed` 只更新工作目录中 `summarize.py` 副本的校验值，保留原脚本以便复算历史数据。
+
 ```bash
-work=/home/chenxiaosong/code/tmp/gnu-linux/smb/test/optimization/posix-query-name
+src=/home/chenxiaosong/code/tmp/gnu-linux/smb/test/tmp-optimization/posix-query-name
+work=$(mktemp -d "$src/../posix-run.XXXXXX") &&
+mkdir "$work/results" &&
+cp "$src"/*.sh "$src"/*.py "$src"/query.c "$work/" &&
+echo "work=$work" &&
 cd /home/chenxiaosong/code/kernel-for-ai &&
 orig_branch=$(git symbolic-ref --short HEAD) &&
 orig_head=$(git rev-parse HEAD) &&
-target=$(git rev-parse --verify 'e53b004bdbc5563608df81ce0491a5d7f20ba348^{commit}') &&
+subject='ksmbd: convert short POSIX query names directly into the reply' &&
+target=$(git log -1 --format=%H --fixed-strings --grep="$subject" HEAD) &&
+test -n "$target" && test "$(git show -s --format=%s "$target")" = "$subject" &&
 parent=$(git rev-parse --verify "$target^1") &&
 git diff --quiet && git diff --cached --quiet &&
 git diff --stat "$parent" "$target" &&
-git checkout --detach "$target"
+sed -E -i -e "s/(\"target\": \")[0-9a-f]{40}/\1$target/" \
+          -e "s/(\"parent\": \")[0-9a-f]{40}/\1$parent/" "$work/summarize.py" &&
+git checkout --detach "$target" &&
 v=target
 ```
 
@@ -62,13 +72,14 @@ cd /home/chenxiaosong/qemu-kernel/vm/99.fedora/ && bash start.sh
 cd /home/chenxiaosong/qemu-kernel/vm/98.fedora/ && bash start.sh
 ```
 
-登录后再次确认两端均为 `root@gnu`，核实内核 notes 与构建一致。等 ens2 获得 IPv4 地址后再访问工作目录。本次目标版登录时 DHCP 尚未完成，家目录的自动 NFS 挂载失败，网络就绪后补挂成功。父版自动挂载成功。NFS 用于读取脚本和保存日志，计时程序在客户端本地临时目录运行。
+登录后再次确认两端均为 `root@gnu`，核实内核 notes 与构建一致。等 ens2 获得 IPv4 地址后再访问工作目录。本次目标版登录时 DHCP 尚未完成，家目录的自动 NFS 挂载失败，网络就绪后补挂成功。父提交自动挂载成功。NFS 用于读取脚本和保存日志，计时程序在客户端本地临时目录运行。
 
 ```bash
-# 两台虚拟机均执行，父版设 v=parent
+# 两台虚拟机均执行，父提交设 v=parent
 v=target
 set -o pipefail
-work=/home/chenxiaosong/code/tmp/gnu-linux/smb/test/optimization/posix-query-name
+# 输入构建机打印的工作目录绝对路径
+read -r -p 'work=' work
 uname -r
 ip -br -4 addr show dev ens2
 sha256sum /sys/kernel/notes
@@ -151,9 +162,9 @@ bash trace-server.sh 2>&1 | tee "results/$v-$mode-trace.log"
 
 [trace-server.sh](trace-server.sh) 创建独立 tracefs 实例，启用函数跟踪和选定申请大小的 `kmem:kmalloc` 事件，退出时销毁实例。逐请求核对工作线程和调用顺序。两种挂载都会进入 `convert_to_nt_pathname`，其原始路径申请为文件名长度加 2 字节（前导反斜线及 NUL）。仅 POSIX 查询进入 `find_file_posix_info`。本次构建中 `smb2_encode_query_name` 内联到此函数，临时 UTF-16 分配按该调用点单独统计。128 字节文件名的原始路径也申请 130 字节，不能仅按大小识别临时缓冲区。
 
-## 5. 切换父版、复算和恢复
+## 5. 切换到父提交、复算和恢复
 
-在 qemu98 检查 `/proc/fs/ksmbd/server`，等待连接及打开文件数归零。先保留目标版的 4 个文件和 `names`。两版均在核验完成后执行下列命令，本次在父版对比后还进行了第 6 节的交替测试，因此第二次关机前也保留文件和 `names`，到最后一次测试完成才清理。
+在 qemu98 检查 `/proc/fs/ksmbd/server`，等待连接及打开文件数归零。先保留目标版的 4 个文件和 `names`。两版均在核验完成后执行下列命令，本次在父提交对比后还进行了第 6 节的交替测试，因此第二次关机前也保留文件和 `names`，到最后一次测试完成才清理。
 
 ```bash
 # 仅在所有测试结束后执行。若后续还有测试则跳过此行。
@@ -166,23 +177,23 @@ umount /tmp/s_test &&
 rmdir /tmp/s_test
 ```
 
-在两端检查内核日志，离开工作目录，确认均为 `root@gnu` 后分别关机。完成目标版测试且拿到数据后，在原 ai-build 终端切换父版。
+在两端检查内核日志，离开工作目录，确认均为 `root@gnu` 后分别关机。完成目标版测试且拿到数据后，在原 ai-build 终端切换到父提交。
 
 ```bash
 git diff --quiet && git diff --cached --quiet &&
 git checkout --detach "$parent" && v=parent
 ```
 
-重复步骤 1 的构建与核验、步骤 2～4 的启动和测试。两台虚拟机都设 `v=parent`，不再创建测试文件。确认两版内核镜像、配置、客户端模块及工具相同，服务端加载的 ksmbd Build ID 分别与当次构建吻合。拿到父版跟踪日志后，在本目录执行下列命令。可直接用附带的原始日志复算。
+重复步骤 1 的构建与核验、步骤 2～4 的启动和测试。两台虚拟机都设 `v=parent`，不再创建测试文件。确认两版内核镜像、配置、客户端模块及工具相同，服务端加载的 ksmbd Build ID 分别与当次构建吻合。拿到父提交的跟踪日志后，在原构建终端执行下列命令。
 
 ```bash
 set -o pipefail
-(cd results && python3 ../summarize.py | tee verification.log)
+(cd "$work/results" && python3 ../summarize.py | tee verification.log)
 ```
 
-[summarize.py](summarize.py) 核对构建产物、启动 ID、实际加载的模块、挂载选项、测试程序、文件、逐轮耗时、命令增量和跟踪记录。输出 `samples.tsv`、`summary.tsv`、`hyperfine.json`。分别计算 5 轮中位数和均值，节省秒数为父版减目标版，降幅为节省秒数除以父版耗时乘 100%。负值表示耗时增加。
+[summarize.py](summarize.py) 核对构建产物、启动 ID、实际加载的模块、挂载选项、测试程序、文件、逐轮耗时、命令增量和跟踪记录。输出 `samples.tsv`、`summary.tsv`、`hyperfine.json`。分别计算 5 轮中位数和均值，节省秒数为父提交耗时减目标版耗时，降幅为节省秒数除以父提交耗时乘 100%。负值表示耗时增加。
 
-两版对比完成后，若进行下节的交替测试，先在 ai-build 暂存父版模块。将 `pair` 的目录名记下。然后按本节开头的命令停服务、卸载测试卷并关机，保留测试文件。
+两版对比完成后，若进行下节的交替测试，先在 ai-build 暂存父提交模块。将 `pair` 的目录名记下。然后按本节开头的命令停服务、卸载测试卷并关机，保留测试文件。
 
 ```bash
 pair=$(mktemp -d "$work/pair.XXXXXX") &&
@@ -190,7 +201,7 @@ cp x86_64-build/mod/lib/modules/*/kernel/fs/smb/server/ksmbd.ko "$pair/parent.ko
 echo "$pair" && sha256sum "$pair/parent.ko"
 ```
 
-在原 ai-build 终端恢复分支并核对 HEAD。此时构建目录还保留父版产物。
+在原 ai-build 终端恢复分支并核对 HEAD。此时构建目录还保留父提交产物。
 
 ```bash
 git checkout "$orig_branch" &&
@@ -202,7 +213,7 @@ test "$(git rev-parse HEAD)" = "$orig_head"
 
 第一组测试有两个局限。两版分别开机，测量顺序固定。没有改动的 `nounix` 分支也出现明显的时间差。因此再做一组配对实验，复用上面的测试卷、文件和两版模块。实验过程中两台虚拟机各只启动一次。每个测试块都关闭 ksmbd、卸载其模块、加载指定版本并重启服务，连续使用同一版本也执行这套步骤。切换时确认没有连接或打开文件，仅在专用测试虚拟机操作。
 
-在 ai-build 重新切到目标提交，设 `v=paired`，按第 1 节构建并保存日志。把新编译的目标模块放在父版模块旁边。与第一组构建摘要逐一核对哈希，要求两种模块与各自的原始产物相同，内核镜像及客户端模块保持不变。
+在 ai-build 重新切到目标提交，设 `v=paired`，按第 1 节构建并保存日志。把新编译的目标模块放在父提交模块旁边。与第一组构建摘要逐一核对哈希，要求两种模块与各自的原始产物相同，内核镜像及客户端模块保持不变。
 
 ```bash
 git diff --quiet && git diff --cached --quiet &&
@@ -222,11 +233,11 @@ sed 's/for i in {0..5}/for i in 0/; s/ client.sh query.c/ single.sh query.c/' cl
 
 | 块号 | 第一块 | 第二块 | 用途 |
 | --- | --- | --- | --- |
-| 0、1 | 目标 | 父版 | 预热 |
-| 2、3 | 目标 | 父版 | 第 1 对 |
-| 4、5 | 父版 | 目标 | 第 2 对 |
-| 6、7 | 父版 | 目标 | 第 3 对 |
-| 8、9 | 目标 | 父版 | 第 4 对 |
+| 0、1 | 目标 | 父提交 | 预热 |
+| 2、3 | 目标 | 父提交 | 第 1 对 |
+| 4、5 | 父提交 | 目标 | 第 2 对 |
+| 6、7 | 父提交 | 目标 | 第 3 对 |
+| 8、9 | 目标 | 父提交 | 第 4 对 |
 
 两端对同一块设置相同的 `i`，从 0 按顺序执行到 9。以下以第 0 块为例。服务端的 `pair` 改为第 5 节创建的目录在虚拟机中的路径。
 
@@ -248,10 +259,10 @@ bash paired.sh finish "$i"
 
 ```bash
 set -o pipefail
-(cd results && python3 ../paired.py | tee paired-verification.log)
+(cd "$work/results" && python3 ../paired.py | tee paired-verification.log)
 ```
 
-[paired-summary.tsv](results/paired-summary.tsv) 中，`saved_s` 为两版各自统计量相减，`paired_saved_s` 为每对先做父版减目标版，再对四个差值统计。配对降幅也先用每对的父版耗时作分母，再对四个百分比统计。配对结果以四对差值的中位数为主，保留每对原始差值以观察方向是否一致。两组实验分别报告，不混合计算。
+[paired-summary.tsv](results/paired-summary.tsv) 中，`saved_s` 为两版各自统计量相减，`paired_saved_s` 为每对先做父提交耗时减目标版耗时，再对四个差值统计。配对降幅也先用每对的父提交耗时作分母，再对四个百分比统计。配对结果以四对差值的中位数为主，保留每对原始差值以观察方向是否一致。两组实验分别报告，不混合计算。
 
 复算通过后，删除本次生成的 `single.sh`，按第 5 节清理测试文件、停止服务并关机。在 ai-build 删掉暂存的两份模块并恢复原分支。最终构建产物为目标版。
 
