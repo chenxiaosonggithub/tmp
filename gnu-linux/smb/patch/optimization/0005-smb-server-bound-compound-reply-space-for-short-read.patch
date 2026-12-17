@@ -1,7 +1,7 @@
-From df94147fc4243fbf4655ff640b756c04117869db Mon Sep 17 00:00:00 2001
+From f968d810a8a2d3149acd140c700784ab31076bf6 Mon Sep 17 00:00:00 2001
 From: ChenXiaoSong <chenxiaosong@kylinos.cn>
 Date: Sun, 13 Dec 2026 07:15:10 +0000
-Subject: [PATCH 5/5] smb/server: bound compound reply space for short reads
+Subject: [PATCH 05/16] smb/server: bound compound reply space for short reads
 
 Test steps (Bash, KASAN disabled)
 
@@ -42,7 +42,7 @@ Signed-off-by: ChenXiaoSong <chenxiaosong@kylinos.cn>
  1 file changed, 11 insertions(+)
 
 diff --git a/fs/smb/server/smb2pdu.c b/fs/smb/server/smb2pdu.c
-index d953360e734d..6a5ef655a011 100644
+index 965fd2a116cb..c51c55c3b129 100644
 --- a/fs/smb/server/smb2pdu.c
 +++ b/fs/smb/server/smb2pdu.c
 @@ -1050,6 +1050,17 @@ static size_t smb2_rsp_bound(const struct smb_version_values *vals,
@@ -64,5 +64,5 @@ index d953360e734d..6a5ef655a011 100644
  		const struct smb2_ioctl_req *req = (const void *)hdr;
  
 -- 
-2.55.0
+2.54.0
 

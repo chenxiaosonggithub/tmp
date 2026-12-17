@@ -1,0 +1,96 @@
+From 77d398c61928cb58efbc1fc618d50dd4dbb31613 Mon Sep 17 00:00:00 2001
+From: ChenXiaoSong <chenxiaosong@kylinos.cn>
+Date: Thu, 17 Dec 2026 01:12:55 +0800
+Subject: [PATCH 15/16] smb/server: size five-command compounds for reparse
+ point queries
+
+Without POSIX extensions or a cached handle, the Linux client can
+retry a path query with CREATE, FILE_ALL_INFORMATION,
+GET_REPARSE_POINT, a WSL EA query and CLOSE.
+The sizing pass stops after four commands and falls back to the
+full transaction size before it reaches CLOSE.
+
+Scan one more header. With a 4 MiB transaction limit and a 16 KiB
+reparse point output limit, this reduces the reply allocation from
+4,194,756 to 26,332 bytes. Longer chains still use the fallback.
+
+Test steps (Bash, GCC, Python 3, jq, KASAN disabled)
+
+  # chenxiaosonggithub/tmp (build host and client)
+  cd gnu-linux/smb/test/optimization/five-command-reply
+
+  1. build:  # Build once with CONFIG_CIFS=m in x86_64-build.
+             src=$PWD
+             cd "$kernel"  # kernel source tree
+             t=$(mktemp -d)
+             git archive HEAD fs/smb fs/nls | tar -x -C "$t"
+             patch -d "$t" -p1 < "$src/compound-client.diff"
+             m=$t/fs/smb/client
+             make -C x86_64-build LLVM=1 M="$m" modules
+             # Copy "$m/cifs.ko" to /tmp/cifs.ko on each client boot.
+
+  2. server: # Create once and reuse for both kernels.
+             f=/tmp/s_test/smb-compound-bench
+             head -c 4096 /dev/zero | tr '\0' A |
+                 dd of="$f" conv=excl,fsync status=none
+
+  3. client: set -e
+             export LC_ALL=C
+             modprobe cifs
+             rmmod cifs
+             insmod /tmp/cifs.ko
+             d=$(mktemp -d)
+             gcc -O2 -o "$d/compound" compound.c
+             opts=vers=3.1.1,username=root,actimeo=3600
+             opts+=,nohandlecache,closetimeo=0,nosharesock
+             for mode in nounix posix; do
+                 mount -t cifs "//$server_ip/test" /mnt -o "$opts,$mode"
+                 python3 measure.py 9 180000 3 "$d" test > "$d/$mode"
+                 umount /mnt
+                 sed -n 's/^DATA //p' "$d/$mode" |
+                     jq -s 'map(select(.run > 0).ns) | sort | .[1]/1e9'
+             done
+
+To isolate the scan limit, the test client sends five
+FILE_BASIC_INFORMATION queries on one open handle per compound.
+The reply allocation drops from 4,194,756 to 2,244 bytes for this
+chain. Both kernels use the same test cifs.ko. Each batch checks
+900,000 query replies.
+
+On each mount, measure.py runs 12 checks and 4,096 warmup iterations
+before timing three batches on CPU 1. The client uses ens2 and
+CONFIG_CIFS_STATS2=y.
+
+These measurements compare the patch with its first parent in the
+original patch order.
+
+Median of 3 batches (180,000 five-query compounds per batch)
+
+  Mount   Before (s)  After (s)   Change
+  nounix  49.556      16.377      -66.95%
+  posix   48.306      16.828      -65.16%
+
+OpenAI Codex (GPT-6) helped identify this optimization, draft the
+patch and commit message, and run the tests.
+---
+ fs/smb/server/smb2pdu.c | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/fs/smb/server/smb2pdu.c b/fs/smb/server/smb2pdu.c
+index 3f76a6c06437..284e6fb6594e 100644
+--- a/fs/smb/server/smb2pdu.c
++++ b/fs/smb/server/smb2pdu.c
+@@ -1001,8 +1001,8 @@ static void smb2_update_lock_sequence(struct ksmbd_work *work,
+ #define SMB311_POSIX_QINFO_FIXED_SIZE \
+ 	(sizeof(struct smb311_posix_qinfo) + 32 + sizeof(__le32))
+ 
+-/* Bound the sizing pass since dispatch also walks the compound. */
+-#define KSMBD_COMPOUND_SCAN_LIMIT	4
++/* Cover CREATE, QUERY_INFO, GET_REPARSE_POINT, WSL EA query and CLOSE. */
++#define KSMBD_COMPOUND_SCAN_LIMIT	5
+ 
+ static size_t smb2_ioctl_rsp_bound(const struct smb_version_values *vals,
+ 				   const struct smb2_ioctl_req *req)
+-- 
+2.54.0
+

@@ -1,7 +1,7 @@
-From adae79b9956dce8b92f51693e9b6dbf7085eb978 Mon Sep 17 00:00:00 2001
+From 0b789575ff3674b45740ea8b3267ca216290ac8b Mon Sep 17 00:00:00 2001
 From: ChenXiaoSong <chenxiaosong@kylinos.cn>
 Date: Sun, 13 Dec 2026 05:10:24 +0000
-Subject: [PATCH 2/5] smb/server: use a small reply buffer for standalone
+Subject: [PATCH 02/16] smb/server: use a small reply buffer for standalone
  security queries
 
 Test steps (Bash, KASAN disabled)
@@ -42,7 +42,7 @@ Signed-off-by: ChenXiaoSong <chenxiaosong@kylinos.cn>
  1 file changed, 6 insertions(+), 6 deletions(-)
 
 diff --git a/fs/smb/server/smb2pdu.c b/fs/smb/server/smb2pdu.c
-index 8285dc8855af..fbf9c94c7db6 100644
+index 9d1cb38d867b..cf88e49df67e 100644
 --- a/fs/smb/server/smb2pdu.c
 +++ b/fs/smb/server/smb2pdu.c
 @@ -1149,11 +1149,10 @@ int smb2_allocate_rsp_buf(struct ksmbd_work *work)
@@ -72,5 +72,5 @@ index 8285dc8855af..fbf9c94c7db6 100644
  					 KSMBD_DEFAULT_GFP);
  
 -- 
-2.55.0
+2.54.0
 

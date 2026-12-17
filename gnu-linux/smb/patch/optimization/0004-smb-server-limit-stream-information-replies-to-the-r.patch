@@ -1,7 +1,7 @@
-From 14f4afdbeae87144c06668fa7b320c4df60df9d0 Mon Sep 17 00:00:00 2001
+From 450bd03d7240c59d24c94eceba84804cbff149c8 Mon Sep 17 00:00:00 2001
 From: ChenXiaoSong <chenxiaosong@kylinos.cn>
 Date: Sun, 13 Dec 2026 06:45:13 +0000
-Subject: [PATCH 4/5] smb/server: limit stream information replies to the
+Subject: [PATCH 04/16] smb/server: limit stream information replies to the
  requested length
 
 Test steps (Bash, Python 3, KASAN disabled)
@@ -50,7 +50,7 @@ Signed-off-by: ChenXiaoSong <chenxiaosong@kylinos.cn>
  1 file changed, 12 insertions(+), 3 deletions(-)
 
 diff --git a/fs/smb/server/smb2pdu.c b/fs/smb/server/smb2pdu.c
-index 7e9fe95c1d0e..d953360e734d 100644
+index 223a53212189..965fd2a116cb 100644
 --- a/fs/smb/server/smb2pdu.c
 +++ b/fs/smb/server/smb2pdu.c
 @@ -1090,6 +1090,12 @@ static size_t smb2_rsp_bound(const struct smb_version_values *vals,
@@ -99,5 +99,5 @@ index 7e9fe95c1d0e..d953360e734d 100644
  		unsigned int req_size;
  		size_t bound = smb2_rsp_bound(vals, hdr, len, &req_size);
 -- 
-2.55.0
+2.54.0
 

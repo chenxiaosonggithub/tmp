@@ -1,0 +1,83 @@
+From c26c7cbfb880ffe8fd7cc76b4090ec162890e8c9 Mon Sep 17 00:00:00 2001
+From: ChenXiaoSong <chenxiaosong@kylinos.cn>
+Date: Thu, 17 Dec 2026 01:08:53 +0800
+Subject: [PATCH 10/16] smb/server: use small compound replies for short name
+ queries
+
+ksmbd reports "NTFS" as the filesystem name and uses the share name
+as the volume label. The share name is limited to 63 bytes before
+UTF-16 conversion. An alternate file name is at most 12 characters.
+All three results fit in a small reply.
+
+Use the same bound for these information classes in compounds as in
+standalone queries. With a 4 MiB transaction limit, this reduces the
+CREATE/QUERY_INFO/CLOSE reply allocation from 4,194,756 to 1,468
+bytes.
+
+Test steps (Bash, GCC, Python 3, jq, KASAN disabled)
+
+  # chenxiaosonggithub/tmp (client)
+  cd gnu-linux/smb/test/optimization/short-name-reply
+
+  1. server: # Create once and reuse for both kernels.
+             f=/tmp/s_test/sba
+             head -c 4096 /dev/zero | tr '\0' A |
+                 dd of="$f" conv=excl,fsync status=none
+
+  2. client: set -e
+             export LC_ALL=C
+             d=$(mktemp -d)
+             gcc -O2 -o "$d/query" query.c
+             opts=vers=3.1.1,username=root,actimeo=3600
+             opts+=,nohandlecache,closetimeo=0,nosharesock
+             for mode in nounix posix; do
+                 mount -t cifs "//$server_ip/test" /mnt -o "$opts,$mode"
+                 python3 measure.py 1 165000 3 "$d" test > "$d/$mode"
+                 umount /mnt
+                 sed -n 's/^DATA //p' "$d/$mode" |
+                     jq -s 'map(select(.run > 0).ns) | sort | .[1]/1e9'
+             done
+
+Each CIFS_QUERY_INFO ioctl requests FS_ATTRIBUTE_INFORMATION with a
+64-byte output limit. The test checks the 20-byte reply for "NTFS".
+
+On each mount, measure.py runs 12 checks and 4,096 warmup iterations
+before timing three batches on CPU 1. The client uses ens2 and
+CONFIG_CIFS_STATS2=y.
+
+Median of 3 batches (165,000 filesystem attribute queries per batch)
+
+  Mount   Before (s)  After (s)   Change
+  nounix  48.099      15.026      -68.76%
+  posix   47.246      16.596      -64.87%
+
+OpenAI Codex (GPT-6) helped identify this optimization, draft the
+patch and commit message, and run the tests.
+---
+ fs/smb/server/smb2pdu.c | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/fs/smb/server/smb2pdu.c b/fs/smb/server/smb2pdu.c
+index 2ff229a19c41..b6d71ef73782 100644
+--- a/fs/smb/server/smb2pdu.c
++++ b/fs/smb/server/smb2pdu.c
+@@ -1046,6 +1046,8 @@ static size_t smb2_query_info_rsp_bound(const struct smb_version_values *vals,
+ 
+ 	if (req->InfoType == SMB2_O_INFO_FILESYSTEM) {
+ 		switch (req->FileInfoClass) {
++		case FS_ATTRIBUTE_INFORMATION:
++		case FS_VOLUME_INFORMATION:
+ 		case FS_DEVICE_INFORMATION:
+ 		case FS_SIZE_INFORMATION:
+ 		case FS_FULL_SIZE_INFORMATION:
+@@ -1065,6 +1067,7 @@ static size_t smb2_query_info_rsp_bound(const struct smb_version_values *vals,
+ 	case FILE_BASIC_INFORMATION:
+ 	case FILE_STANDARD_INFORMATION:
+ 	case FILE_ALIGNMENT_INFORMATION:
++	case FILE_ALTERNATE_NAME_INFORMATION:
+ 	case FILE_INTERNAL_INFORMATION:
+ 	case FILE_NETWORK_OPEN_INFORMATION:
+ 	case FILE_EA_INFORMATION:
+-- 
+2.54.0
+

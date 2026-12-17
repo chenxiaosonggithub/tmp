@@ -1,0 +1,120 @@
+From 87d91ed72fd263351edf8fc77d7510680dcc152e Mon Sep 17 00:00:00 2001
+From: ChenXiaoSong <chenxiaosong@kylinos.cn>
+Date: Sat, 12 Dec 2026 20:48:09 +0800
+Subject: [PATCH 07/16] smb/server: bound variable IOCTL replies by
+ MaxOutputResponse
+
+Test steps (client, Bash, xfs_io 6.5.0, KASAN disabled)
+
+  set -e
+  opts=vers=3.1.1,username=root,nohandlecache,closetimeo=0
+  mount -t cifs //$server_ip/test /mnt -o "$opts,nounix" # or posix
+
+  f=/mnt/ioctl-bench
+  if [[ ! -e $f ]]; then
+      head -c 3M /dev/zero | tr '\0' A | dd of="$f" conv=excl,fsync
+      fallocate -p -o 0 -l 1M "$f"
+      fallocate -p -o 2M -l 1M "$f"
+  fi
+
+  d=$(mktemp -d /dev/shm/ioctl.XXXXXX)
+  awk 'BEGIN {for (i=0; i<37500; i++) print "seek -d 0"}' > "$d/seek"
+  awk 'BEGIN {for (i=0; i<135000; i++) print "fiemap -n 8 0 3m"}' \
+      > "$d/fiemap"
+  for op in seek fiemap; do
+      for i in {0..5}; do  # warm up on run 0
+          hyperfine --shell=none --runs 1 --input "$d/$op" \
+              --output "$d/out" --export-json "$d/$i.json" \
+              "xfs_io -r $f"
+      done
+      jq -s 'map(.results[0].times[0]) | sort | .[2]' "$d"/{1..5}.json
+  done
+  rm "$d"/{seek,fiemap,out,{0..5}.json}
+  rmdir "$d"
+  umount /mnt
+
+Median of 5 batches (37,500 SEEK_DATA + SEEK_HOLE pairs or
+135,000 FIEMAP calls per batch)
+
+  Mount   Test    Before (s)  After (s)   Change
+  nounix  seek    26.834      18.105      -32.53%
+  posix   seek    27.708      18.852      -31.96%
+  nounix  fiemap  38.114      18.167      -52.34%
+  posix   fiemap  40.014      17.648      -55.89%
+
+Signed-off-by: ChenXiaoSong <chenxiaosong@kylinos.cn>
+---
+ fs/smb/server/smb2pdu.c | 50 +++++++++++++++++++++++++++--------------
+ 1 file changed, 33 insertions(+), 17 deletions(-)
+
+diff --git a/fs/smb/server/smb2pdu.c b/fs/smb/server/smb2pdu.c
+index ae07ff7bfac0..e7d243825040 100644
+--- a/fs/smb/server/smb2pdu.c
++++ b/fs/smb/server/smb2pdu.c
+@@ -1004,6 +1004,37 @@ static void smb2_update_lock_sequence(struct ksmbd_work *work,
+ /* Bound the sizing pass since dispatch also walks the compound. */
+ #define KSMBD_COMPOUND_SCAN_LIMIT	4
+ 
++static size_t smb2_ioctl_rsp_bound(const struct smb_version_values *vals,
++				   const struct smb2_ioctl_req *req)
++{
++	size_t hdr_len = offsetof(struct smb2_ioctl_rsp, Buffer);
++
++	switch (le32_to_cpu(req->CtlCode)) {
++	case FSCTL_GET_COMPRESSION:
++	case FSCTL_SET_COMPRESSION:
++	case FSCTL_CREATE_OR_GET_OBJECT_ID:
++	case FSCTL_VALIDATE_NEGOTIATE_INFO:
++	case FSCTL_SRV_REQUEST_RESUME_KEY:
++	case FSCTL_SRV_COPYCHUNK:
++	case FSCTL_SRV_COPYCHUNK_WRITE:
++	case FSCTL_SET_SPARSE:
++	case FSCTL_SET_ZERO_DATA:
++	case FSCTL_FILE_LEVEL_TRIM:
++	case FSCTL_DUPLICATE_EXTENTS_TO_FILE:
++		/* The largest fixed result is the object ID buffer. */
++		return hdr_len + sizeof(struct file_object_buf_type1_ioctl_rsp);
++	case FSCTL_SRV_ENUM_SNAPS:
++	case FSCTL_PIPE_TRANSCEIVE:
++	case FSCTL_QUERY_NETWORK_INTERFACE_INFO:
++	case FSCTL_QUERY_ALLOCATED_RANGES:
++	case FSCTL_GET_REPARSE_POINT:
++		return hdr_len + min(le32_to_cpu(req->MaxOutputResponse),
++				     vals->max_trans_size);
++	default:
++		return 0;
++	}
++}
++
+ /* Return the reply bound without the RFC1002 prefix, or 0 if unknown. */
+ static size_t smb2_query_info_rsp_bound(u8 info_type, u8 file_info_class)
+ {
+@@ -1070,23 +1101,8 @@ static size_t smb2_rsp_bound(const struct smb_version_values *vals,
+ 		*req_size = sizeof(*req);
+ 		if (len < *req_size)
+ 			return 0;
+-		/* These FSCTLs return at most a 64-byte object ID buffer. */
+-		switch (le32_to_cpu(req->CtlCode)) {
+-		case FSCTL_GET_COMPRESSION:
+-		case FSCTL_SET_COMPRESSION:
+-		case FSCTL_CREATE_OR_GET_OBJECT_ID:
+-		case FSCTL_VALIDATE_NEGOTIATE_INFO:
+-		case FSCTL_SRV_REQUEST_RESUME_KEY:
+-		case FSCTL_SRV_COPYCHUNK:
+-		case FSCTL_SRV_COPYCHUNK_WRITE:
+-		case FSCTL_SET_SPARSE:
+-		case FSCTL_SET_ZERO_DATA:
+-		case FSCTL_FILE_LEVEL_TRIM:
+-		case FSCTL_DUPLICATE_EXTENTS_TO_FILE:
+-			return min_payload;
+-		default:
+-			return 0;
+-		}
++		bound = smb2_ioctl_rsp_bound(vals, req);
++		return bound ? max(min_payload, bound) : 0;
+ 	}
+ 	case SMB2_QUERY_DIRECTORY: {
+ 		const struct smb2_query_directory_req *req = (const void *)hdr;
+-- 
+2.54.0
+

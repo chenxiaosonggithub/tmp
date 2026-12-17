@@ -1,0 +1,114 @@
+From d5b2f8e95e37f498d9213c943951909a14d55f2d Mon Sep 17 00:00:00 2001
+From: ChenXiaoSong <chenxiaosong@kylinos.cn>
+Date: Thu, 17 Dec 2026 01:12:32 +0800
+Subject: [PATCH 13/16] smb/server: reserve small buffers for fixed-size
+ replies in compounds
+
+A FLUSH reply adds just four bytes to the SMB2 header, yet a FLUSH
+in a compound makes ksmbd reserve the full transaction size for the
+whole reply.
+
+Use the small reply bound for FLUSH, LOGOFF, TREE_CONNECT,
+TREE_DISCONNECT, LOCK, ECHO and oplock or lease acknowledgements.
+With a 4 MiB transaction limit, the reply allocation for two FLUSH
+commands in one compound drops from 4,194,756 to 900 bytes.
+
+Test steps (Bash, GCC, Python 3, jq, KASAN disabled)
+
+  # chenxiaosonggithub/tmp (build host and client)
+  cd gnu-linux/smb/test/optimization/fixed-compound-reply
+
+  1. build:  # Build once with CONFIG_CIFS=m in x86_64-build.
+             src=$PWD
+             cd "$kernel"  # kernel source tree
+             t=$(mktemp -d)
+             git archive HEAD fs/smb fs/nls | tar -x -C "$t"
+             patch -d "$t" -p1 < "$src/compound-client.diff"
+             m=$t/fs/smb/client
+             make -C x86_64-build LLVM=1 M="$m" modules
+             # Copy "$m/cifs.ko" to /tmp/cifs.ko on each client boot.
+
+  2. server: # Create once and reuse for both kernels.
+             f=/tmp/s_test/smb-compound-bench
+             head -c 4096 /dev/zero | tr '\0' A |
+                 dd of="$f" conv=excl,fsync status=none
+
+  3. client: set -e
+             export LC_ALL=C
+             modprobe cifs
+             rmmod cifs
+             insmod /tmp/cifs.ko
+             d=$(mktemp -d)
+             gcc -O2 -o "$d/compound" compound.c
+             opts=vers=3.1.1,username=root,actimeo=3600
+             opts+=,nohandlecache,closetimeo=0,nosharesock
+             for mode in nounix posix; do
+                 mount -t cifs "//$server_ip/test" /mnt -o "$opts,$mode"
+                 python3 measure.py 5 105000 3 "$d" test > "$d/$mode"
+                 umount /mnt
+                 sed -n 's/^DATA //p' "$d/$mode" |
+                     jq -s 'map(select(.run > 0).ns) | sort | .[1]/1e9'
+             done
+
+The test client sends two FLUSH commands on the same open handle per
+compound and checks both replies. Each batch issues 210,000 FLUSH
+commands. Both kernels use the same test cifs.ko.
+
+On each mount, measure.py runs 12 checks and 4,096 warmup iterations
+before timing three batches on CPU 1. The client uses ens2 and
+CONFIG_CIFS_STATS2=y.
+
+These measurements compare the patch with its first parent in the
+original patch order.
+
+Median of 3 batches (105,000 FLUSH + FLUSH compounds per batch)
+
+  Mount   Before (s)  After (s)   Change
+  nounix  33.606      12.580      -62.57%
+  posix   33.195      13.058      -60.66%
+
+OpenAI Codex (GPT-6) helped identify this optimization, draft the
+patch and commit message, and run the tests.
+---
+ fs/smb/server/smb2pdu.c | 22 ++++++++++++++++++++++
+ 1 file changed, 22 insertions(+)
+
+diff --git a/fs/smb/server/smb2pdu.c b/fs/smb/server/smb2pdu.c
+index 9d3ae8a40ce7..f01f4a6650eb 100644
+--- a/fs/smb/server/smb2pdu.c
++++ b/fs/smb/server/smb2pdu.c
+@@ -1122,9 +1122,31 @@ static size_t smb2_rsp_bound(const struct smb_version_values *vals,
+ 	size_t bound;
+ 
+ 	switch (hdr->Command) {
++	case SMB2_LOGOFF:
++		*req_size = sizeof(struct smb2_logoff_req);
++		break;
++	case SMB2_TREE_CONNECT:
++		*req_size = sizeof(struct smb2_tree_connect_req);
++		break;
++	case SMB2_TREE_DISCONNECT:
++		*req_size = sizeof(struct smb2_tree_disconnect_req);
++		break;
+ 	case SMB2_CREATE:
+ 		*req_size = sizeof(struct smb2_create_req);
+ 		break;
++	case SMB2_FLUSH:
++		*req_size = sizeof(struct smb2_flush_req);
++		break;
++	case SMB2_LOCK:
++		*req_size = sizeof(struct smb2_lock_req);
++		break;
++	case SMB2_ECHO:
++		*req_size = sizeof(struct smb2_echo_req);
++		break;
++	case SMB2_OPLOCK_BREAK:
++		/* Both oplock and lease acknowledgements fit a small reply. */
++		*req_size = sizeof(struct smb2_oplock_break);
++		break;
+ 	case SMB2_SET_INFO:
+ 		*req_size = sizeof(struct smb2_set_info_req);
+ 		break;
+-- 
+2.54.0
+

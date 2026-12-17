@@ -1,0 +1,83 @@
+From d5bbd8dd6b5f71cd8a0b5588f28b09d2eb20e0a8 Mon Sep 17 00:00:00 2001
+From: ChenXiaoSong <chenxiaosong@kylinos.cn>
+Date: Thu, 17 Dec 2026 01:12:54 +0800
+Subject: [PATCH 14/16] smb/server: use small error replies for unsupported
+ FSCTLs
+
+DFS referral requests return STATUS_FS_DRIVER_REQUIRED. Several
+other FSCTLs, including FSCTL_LMR_REQUEST_RESILIENCY, also return
+only an SMB2 error. None needs space for an IOCTL output buffer.
+
+Use a small reply for these control codes and keep the existing
+fallback for unknown codes. With a 4 MiB transaction limit, the
+CREATE/IOCTL/CLOSE reply allocation for FSCTL_LMR_REQUEST_RESILIENCY
+drops from 4,194,756 to 1,468 bytes.
+
+Test steps (Bash, GCC, Python 3, jq, KASAN disabled)
+
+  # chenxiaosonggithub/tmp (client)
+  cd gnu-linux/smb/test/optimization/unsupported-fsctl-reply
+
+  1. server: # Create once and reuse for both kernels.
+             f=/tmp/s_test/sba
+             head -c 4096 /dev/zero | tr '\0' A |
+                 dd of="$f" conv=excl,fsync status=none
+
+  2. client: set -e
+             export LC_ALL=C
+             d=$(mktemp -d)
+             gcc -O2 -o "$d/query" query.c
+             opts=vers=3.1.1,username=root,actimeo=3600
+             opts+=,nohandlecache,closetimeo=0,nosharesock
+             for mode in nounix posix; do
+                 mount -t cifs "//$server_ip/test" /mnt -o "$opts,$mode"
+                 python3 measure.py 8 165000 3 "$d" test > "$d/$mode"
+                 umount /mnt
+                 sed -n 's/^DATA //p' "$d/$mode" |
+                     jq -s 'map(select(.run > 0).ns) | sort | .[1]/1e9'
+             done
+
+The test sends FSCTL_LMR_REQUEST_RESILIENCY via CIFS_QUERY_INFO
+and checks for EOPNOTSUPP. The timings cover the error path only.
+
+On each mount, measure.py runs 12 checks and 4,096 warmup iterations
+before timing three batches on CPU 1. The client uses ens2 and
+CONFIG_CIFS_STATS2=y.
+
+These measurements compare the patch with its first parent in the
+original patch order.
+
+Median of 3 batches (165,000 rejected resiliency requests per batch)
+
+  Mount   Before (s)  After (s)   Change
+  nounix  47.208      14.644      -68.98%
+  posix   49.029      15.099      -69.20%
+
+OpenAI Codex (GPT-6) helped identify this optimization, draft the
+patch and commit message, and run the tests.
+---
+ fs/smb/server/smb2pdu.c | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/fs/smb/server/smb2pdu.c b/fs/smb/server/smb2pdu.c
+index f01f4a6650eb..3f76a6c06437 100644
+--- a/fs/smb/server/smb2pdu.c
++++ b/fs/smb/server/smb2pdu.c
+@@ -1010,6 +1010,14 @@ static size_t smb2_ioctl_rsp_bound(const struct smb_version_values *vals,
+ 	size_t hdr_len = offsetof(struct smb2_ioctl_rsp, Buffer);
+ 
+ 	switch (le32_to_cpu(req->CtlCode)) {
++	case FSCTL_DFS_GET_REFERRALS:
++	case FSCTL_DFS_GET_REFERRALS_EX:
++	case FSCTL_PIPE_WAIT:
++	case FSCTL_LMR_REQUEST_RESILIENCY:
++	case FSCTL_SET_INTEGRITY_INFORMATION:
++	case FSCTL_SET_REPARSE_POINT:
++		/* These requests currently return only an SMB2 error. */
++		return hdr_len;
+ 	case FSCTL_GET_COMPRESSION:
+ 	case FSCTL_SET_COMPRESSION:
+ 	case FSCTL_CREATE_OR_GET_OBJECT_ID:
+-- 
+2.54.0
+

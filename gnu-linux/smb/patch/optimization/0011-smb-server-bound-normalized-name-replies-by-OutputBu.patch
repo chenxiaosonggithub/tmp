@@ -1,0 +1,258 @@
+From 56b0fa9f0c1b54891cb217d8831d7c431ea707c0 Mon Sep 17 00:00:00 2001
+From: ChenXiaoSong <chenxiaosong@kylinos.cn>
+Date: Thu, 17 Dec 2026 01:11:38 +0800
+Subject: [PATCH 11/16] smb/server: bound normalized name replies by
+ OutputBufferLength
+
+FILE_NORMALIZED_NAME_INFORMATION reserves a full transaction buffer
+even for a short path. The server needs to convert the entire name
+to UTF-16 to report FileNameLength, but only the requested prefix
+has to fit in a compound reply.
+
+Encode short names directly into the reply. If conversion needs a
+temporary buffer, keep it in a separate iov for a standalone query
+or copy the returned prefix back into the compound reply. Keep the
+full FileNameLength even when the output limit truncates the name.
+
+With a 4 MiB transaction limit and a 128-byte output limit, the
+CREATE/QUERY_INFO/CLOSE allocation drops from 4,194,756 to 1,468
+bytes. A standalone query needs only a 448-byte main buffer.
+
+Test steps (Bash, GCC, Python 3, jq, KASAN disabled)
+
+  # chenxiaosonggithub/tmp (client)
+  cd gnu-linux/smb/test/optimization/normalized-name-reply
+
+  1. server: # Create once and reuse for both kernels.
+             f=/tmp/s_test/sba
+             head -c 4096 /dev/zero | tr '\0' A |
+                 dd of="$f" conv=excl,fsync status=none
+
+  2. client: set -e
+             export LC_ALL=C
+             d=$(mktemp -d)
+             gcc -O2 -o "$d/query" query.c
+             opts=vers=3.1.1,username=root,actimeo=3600
+             opts+=,nohandlecache,closetimeo=0,nosharesock
+             for mode in nounix posix; do
+                 mount -t cifs "//$server_ip/test" /mnt -o "$opts,$mode"
+                 python3 measure.py 2 160000 3 "$d" test > "$d/$mode"
+                 umount /mnt
+                 sed -n 's/^DATA //p' "$d/$mode" |
+                     jq -s 'map(select(.run > 0).ns) | sort | .[1]/1e9'
+             done
+
+Each CIFS_QUERY_INFO ioctl requests FILE_NORMALIZED_NAME_INFORMATION
+with a 128-byte output limit. The test checks the UTF-16 name and
+its length.
+
+On each mount, measure.py runs 12 checks and 4,096 warmup iterations
+before timing three batches on CPU 1. The client uses ens2 and
+CONFIG_CIFS_STATS2=y.
+
+Median of 3 batches (160,000 normalized name queries per batch)
+
+  Mount   Before (s)  After (s)   Change
+  nounix  47.068      16.703      -64.51%
+  posix   46.659      15.431      -66.93%
+
+OpenAI Codex (GPT-6) helped identify this optimization, draft the
+patch and commit message, and run the tests.
+---
+ fs/smb/server/smb2pdu.c | 116 +++++++++++++++++++++++++++++-----------
+ 1 file changed, 84 insertions(+), 32 deletions(-)
+
+diff --git a/fs/smb/server/smb2pdu.c b/fs/smb/server/smb2pdu.c
+index b6d71ef73782..7f989a5ca9cc 100644
+--- a/fs/smb/server/smb2pdu.c
++++ b/fs/smb/server/smb2pdu.c
+@@ -1084,12 +1084,14 @@ static size_t smb2_query_info_rsp_bound(const struct smb_version_values *vals,
+ 			return min_payload;
+ 		return hdr_len + min_t(size_t, SMB311_POSIX_QINFO_FIXED_SIZE + path_len,
+ 				       le32_to_cpu(req->OutputBufferLength));
++	case FILE_NORMALIZED_NAME_INFORMATION:
++		if (!compound)
++			return min_payload;
++		fallthrough;
+ 	case FILE_FULL_EA_INFORMATION:
+ 	case FILE_STREAM_INFORMATION:
+ 		return hdr_len + min(le32_to_cpu(req->OutputBufferLength),
+ 				     vals->max_trans_size);
+-	case FILE_NORMALIZED_NAME_INFORMATION:
+-		return 0;
+ 	default:
+ 		return compound ? 0 : min_payload;
+ 	}
+@@ -7720,6 +7722,41 @@ static void get_file_alignment_info(struct smb2_query_info_rsp *rsp,
+ 		cpu_to_le32(sizeof(struct smb2_file_alignment_info));
+ }
+ 
++/* Convert directly into the reply when the UTF-16 terminator also fits. */
++static int smb2_encode_query_name(struct ksmbd_work *work, const char *name,
++				  void *dst, size_t avail, struct kvec *name_iov)
++{
++	__le16 *tmp __free(kfree) = NULL;
++	size_t len = strlen(name);
++	int ret;
++
++	if ((len + 1) * sizeof(*tmp) > avail) {
++		if (!name_iov)
++			return -EINVAL;
++		tmp = kmalloc_objs(*tmp, len + 1, KSMBD_DEFAULT_GFP);
++		if (!tmp)
++			return -ENOMEM;
++	}
++
++	ret = smbConvertToUTF16(tmp ?: dst, name, len, work->conn->local_nls, 0);
++	if (ret < 0)
++		return ret;
++
++	ret *= sizeof(*tmp);
++	if (!tmp)
++		return ret;
++
++	/* A multibyte name or one that fits without the NUL can stay inline. */
++	if (ret > avail) {
++		name_iov->iov_base = no_free_ptr(tmp);
++		name_iov->iov_len = ret;
++	} else {
++		memcpy(dst, tmp, ret);
++	}
++
++	return ret;
++}
++
+ static int get_file_all_info(struct ksmbd_work *work,
+ 			     struct smb2_query_info_rsp *rsp,
+ 			     struct ksmbd_file *fp,
+@@ -7863,11 +7900,14 @@ static char *smb2_get_normalized_stream_name(struct ksmbd_file *fp)
+ 
+ static int get_file_normalized_name_info(struct ksmbd_work *work,
+ 					 struct smb2_query_info_rsp *rsp,
+-					 struct ksmbd_file *fp)
++					 struct ksmbd_file *fp,
++					 struct kvec *name_iov)
+ {
+-	struct smb2_file_name_info *file_info;
+-	char *filename, *normalized, *stream_name;
+-	int buf_free_len, conv_len, filename_len;
++	char *normalized __free(kfree) = NULL;
++	struct smb2_file_name_info *file_info = (void *)rsp->Buffer;
++	char *filename, *stream_name;
++	const char *name;
++	int buf_free_len, conv_len;
+ 
+ 	if (work->conn->dialect < SMB311_PROT_ID) {
+ 		rsp->hdr.Status = STATUS_NOT_SUPPORTED;
+@@ -7878,33 +7918,27 @@ static int get_file_normalized_name_info(struct ksmbd_work *work,
+ 					  &fp->filp->f_path);
+ 	if (IS_ERR(filename))
+ 		return PTR_ERR(filename);
+-	if (filename[0] == '\\')
+-		memmove(filename, filename + 1, strlen(filename));
+-
++	name = filename + (filename[0] == '\\');
+ 	stream_name = smb2_get_normalized_stream_name(fp);
+-	normalized = kasprintf(KSMBD_DEFAULT_GFP, "%s%s%s", filename,
+-			      stream_name ? ":" : "",
+-			      stream_name ? stream_name : "");
+-	kfree(stream_name);
+-	kfree(filename);
+-	if (!normalized)
+-		return -ENOMEM;
++	if (stream_name) {
++		normalized = kasprintf(KSMBD_DEFAULT_GFP, "%s:%s", name, stream_name);
++		kfree(stream_name);
++		kfree(filename);
++		if (!normalized)
++			return -ENOMEM;
++		name = normalized;
++	} else {
++		normalized = filename;
++	}
+ 
+-	filename_len = strlen(normalized);
+-	buf_free_len = smb2_resp_buf_len(work, sizeof(*rsp) +
+-					 sizeof(*file_info));
+-	if (buf_free_len < 0 ||
+-	    (size_t)buf_free_len < (filename_len + 1) * sizeof(__le16)) {
+-		kfree(normalized);
++	buf_free_len = smb2_resp_buf_len(work, sizeof(*rsp) + sizeof(*file_info));
++	if (buf_free_len < 0)
+ 		return -EINVAL;
+-	}
+ 
+-	file_info = (struct smb2_file_name_info *)rsp->Buffer;
+-	conv_len = smbConvertToUTF16((__le16 *)file_info->FileName,
+-				     normalized, filename_len,
+-				     work->conn->local_nls, 0);
+-	kfree(normalized);
+-	conv_len *= 2;
++	conv_len = smb2_encode_query_name(work, name, file_info->FileName,
++					  buf_free_len, name_iov);
++	if (conv_len < 0)
++		return conv_len;
+ 	file_info->FileNameLength = cpu_to_le32(conv_len);
+ 	rsp->OutputBufferLength = cpu_to_le32(sizeof(*file_info) + conv_len);
+ 	return 0;
+@@ -8410,7 +8444,7 @@ static int smb2_get_info_file(struct ksmbd_work *work,
+ 		get_file_alternate_info(work, rsp, fp, work->response_buf);
+ 		break;
+ 	case FILE_NORMALIZED_NAME_INFORMATION:
+-		rc = get_file_normalized_name_info(work, rsp, fp);
++		rc = get_file_normalized_name_info(work, rsp, fp, &name_iov);
+ 		break;
+ 
+ 	case FILE_STREAM_INFORMATION:
+@@ -8463,8 +8497,10 @@ static int smb2_get_info_file(struct ksmbd_work *work,
+ 		rc = -EOPNOTSUPP;
+ 	}
+ 	if (!rc) {
++		unsigned int output_len = le32_to_cpu(rsp->OutputBufferLength);
++
+ 		req_output_len = le32_to_cpu(req->OutputBufferLength);
+-		fixed_len = le32_to_cpu(rsp->OutputBufferLength);
++		fixed_len = output_len;
+ 		switch (fileinfoclass) {
+ 		case FILE_ALL_INFORMATION:
+ 			fixed_len = FILE_ALL_INFORMATION_SIZE;
+@@ -8481,6 +8517,9 @@ static int smb2_get_info_file(struct ksmbd_work *work,
+ 			break;
+ 		}
+ 		rc = buffer_check_err(req_output_len, fixed_len, rsp);
++		/* A truncated reply still reports the full FileNameLength. */
++		if (!rc && name_iov.iov_base && output_len > req_output_len)
++			name_iov.iov_len -= output_len - req_output_len;
+ 	}
+ 	ksmbd_fd_put(work, fp);
+ 
+@@ -8490,12 +8529,25 @@ static int smb2_get_info_file(struct ksmbd_work *work,
+ 
+ 		/* OutputBufferLength includes the pathname carried in name_iov. */
+ 		inline_len -= name_iov.iov_len;
++		if (name_iov.iov_len &&
++		    (work->next_smb2_rcv_hdr_off || req->hdr.NextCommand)) {
++			/* Keep the truncated name inline for compound padding. */
++			int avail = smb2_resp_buf_len(work, sizeof(*rsp) + inline_len);
++
++			if (avail < 0 || name_iov.iov_len > avail) {
++				kfree(name_iov.iov_base);
++				return -EINVAL;
++			}
++			memcpy(rsp->Buffer + inline_len, name_iov.iov_base, name_iov.iov_len);
++			inline_len += name_iov.iov_len;
++			name_iov.iov_len = 0;
++		}
+ 		rc = ksmbd_iov_pin_rsp_read(work, rsp,
+ 					    offsetof(struct smb2_query_info_rsp, Buffer) +
+ 					    inline_len, name_iov.iov_base,
+ 					    name_iov.iov_len, NULL);
+ 	}
+-	if (rc)
++	if (name_iov.iov_base && (rc || !name_iov.iov_len))
+ 		kfree(name_iov.iov_base);
+ 	return rc;
+ }
+-- 
+2.54.0
+
