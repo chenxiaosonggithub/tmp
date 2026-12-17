@@ -1,0 +1,59 @@
+diff --git a/fs/smb/client/cifsproto.h b/fs/smb/client/cifsproto.h
+--- a/fs/smb/client/cifsproto.h
++++ b/fs/smb/client/cifsproto.h
+@@ -66,6 +66,14 @@
+ 					       int tree_len, bool prefix);
+ char *build_path_from_dentry_optional_prefix(struct dentry *direntry,
+ 					     void *page, bool prefix);
++/* Test only: allow root to read one ADS on a POSIX-enabled share. */
++static inline bool cifs_stream_bench(const char *path)
++{
++	return path && (path[0] == '/' || path[0] == '\\') &&
++	       !strcmp(path + 1, "smb-ads:bench") &&
++	       uid_eq(current_euid(), GLOBAL_ROOT_UID) && capable(CAP_SYS_ADMIN);
++}
++
+ static inline void *alloc_dentry_path(void)
+ {
+ 	return __getname();
+diff --git a/fs/smb/client/inode.c b/fs/smb/client/inode.c
+--- a/fs/smb/client/inode.c
++++ b/fs/smb/client/inode.c
+@@ -1490,6 +1490,9 @@
+ 	struct tcon_link *tlink;
+ 	int rc = 0;
+ 
++	if (cifs_stream_bench(full_path))
++		return cifs_get_fattr(data, sb, xid, NULL, fattr, &inode, full_path);
++
+ 	tlink = cifs_sb_tlink(cifs_sb);
+ 	if (IS_ERR(tlink))
+ 		return PTR_ERR(tlink);
+diff --git a/fs/smb/client/smb2inode.c b/fs/smb/client/smb2inode.c
+--- a/fs/smb/client/smb2inode.c
++++ b/fs/smb/client/smb2inode.c
+@@ -888,7 +888,7 @@
+ 	 * query when we already have an open file handle for this. For now this
+ 	 * is fast enough (always using the compounded version).
+ 	 */
+-	if (!tcon->posix_extensions) {
++	if (!tcon->posix_extensions || cifs_stream_bench(full_path)) {
+ 		if (*full_path) {
+ 			rc = -ENOENT;
+ 		} else {
+diff --git a/fs/smb/client/smb2pdu.c b/fs/smb/client/smb2pdu.c
+--- a/fs/smb/client/smb2pdu.c
++++ b/fs/smb/client/smb2pdu.c
+@@ -3283,7 +3283,11 @@
+ 			return rc;
+ 	}
+ 
+-	if (tcon->posix_extensions) {
++	if (tcon->posix_extensions &&
++	    !(oparms->disposition == FILE_OPEN &&
++	      (oparms->desired_access == GENERIC_READ ||
++	       oparms->desired_access == FILE_READ_ATTRIBUTES) &&
++	      cifs_stream_bench(oparms->path))) {
+ 		rc = add_posix_context(iov, &n_iov, oparms->mode);
+ 		if (rc)
+ 			return rc;

@@ -1,0 +1,235 @@
+diff --git a/fs/smb/client/cifsglob.h b/fs/smb/client/cifsglob.h
+--- a/fs/smb/client/cifsglob.h
++++ b/fs/smb/client/cifsglob.h
+@@ -1971,6 +1971,7 @@
+ #define   CIFS_COMPRESS_REQ       0x4000 /* compress request before sending */
+ #define   CIFS_INTERRUPTIBLE_WAIT 0x8000 /* Interruptible wait (e.g. lock request) */
+ #define   CIFS_WINDOWS_LOCK       0x10000 /* We're trying to get a Windows lock */
++#define   CIFS_BENCH_TAIL_READ    0x40000 /* test-only multi-credit final READ */
+ #define   CIFS_NO_RECONNECT_WAIT  0x20000 /* don't wait if conn is down */
+ 
+ /* Security Flags: indicate type of session setup needed */
+diff --git a/fs/smb/client/ioctl.c b/fs/smb/client/ioctl.c
+--- a/fs/smb/client/ioctl.c
++++ b/fs/smb/client/ioctl.c
+@@ -22,6 +22,149 @@
+ #include "smb2proto.h"
+ #include "smb2glob.h"
+ #include <linux/btrfs.h>
++#include <linux/sizes.h>
++
++/* Test client only. Reuse the mounted session and already-open file handle. */
++enum {
++	BENCH_FLUSH2 = 1,
++	BENCH_READ256,
++	BENCH_QUERY5,
++	BENCH_QREAD256,
++	BENCH_READ64,
++	BENCH_QREAD64,
++};
++
++static int cifs_bench_compound(unsigned int xid, struct file *file, u32 mode)
++{
++	struct cifsFileInfo *cf = file->private_data;
++	struct dentry *d = file_dentry(file);
++	struct cifs_tcon *tcon;
++	struct TCP_Server_Info *server;
++	struct smb_rqst rq[5] = {};
++	struct kvec tx[5][2] = {}, rx[5] = {};
++	int type[5] = {};
++	bool read = mode != BENCH_FLUSH2 && mode != BENCH_QUERY5;
++	bool query = mode == BENCH_QUERY5 || mode == BENCH_QREAD256 || mode == BENCH_QREAD64;
++	unsigned int size = mode >= BENCH_READ64 ? SZ_64K : SZ_256K;
++	int n = mode == BENCH_QUERY5 ? 5 : 2;
++	int i, rc, flags = 0, built = 0;
++	u64 pfid, vfid;
++
++	if (!uid_eq(current_euid(), GLOBAL_ROOT_UID) || !capable(CAP_SYS_ADMIN))
++		return -EPERM;
++	if (mode < BENCH_FLUSH2 || mode > BENCH_QREAD64)
++		return -EINVAL;
++	if (!cf || !S_ISREG(file_inode(file)->i_mode) ||
++	    !(file->f_mode & FMODE_READ) || !(file->f_mode & FMODE_WRITE))
++		return -EBADF;
++	spin_lock(&d->d_lock);
++	rc = d->d_parent == file->f_path.mnt->mnt_root &&
++	     !strcmp(d->d_name.name, "smb-compound-bench") ? 0 : -EPERM;
++	spin_unlock(&d->d_lock);
++	if (rc)
++		return rc;
++	if (READ_ONCE(cf->invalidHandle))
++		return -ESTALE;
++	tcon = tlink_tcon(cf->tlink);
++	server = cifs_pick_channel(tcon->ses);
++	if (!server || server->dialect != SMB311_PROT_ID)
++		return -EOPNOTSUPP;
++	if (read && (!(server->capabilities & SMB2_GLOBAL_CAP_LARGE_MTU) ||
++		     server->max_read < size || i_size_read(file_inode(file)) != SZ_4K))
++		return -EINVAL;
++	if (smb3_encryption_required(tcon))
++		flags |= CIFS_TRANSFORM_REQ;
++	pfid = cf->fid.persistent_fid;
++	vfid = cf->fid.volatile_fid;
++
++	for (i = 0; i < n; i++) {
++		rq[i].rq_iov = tx[i];
++		rq[i].rq_nvec = 1;
++		if (read && i == n - 1) {
++			struct cifs_io_parms io = {
++				.tcon = tcon, .server = server, .pid = current->tgid,
++				.persistent_fid = pfid, .volatile_fid = vfid,
++				.length = size,
++			};
++			struct smb2_hdr *hdr;
++			unsigned int len;
++
++			rc = smb2_new_read_req(&tx[i][0].iov_base, &len, &io, NULL, 0, 0);
++			if (rc)
++				goto out;
++			tx[i][0].iov_len = len;
++			hdr = tx[i][0].iov_base;
++			hdr->CreditCharge = cpu_to_le16(size / SMB2_MAX_BUFFER_SIZE);
++			if (size > SMB2_MAX_BUFFER_SIZE)
++				flags |= CIFS_BENCH_TAIL_READ;
++		} else if (query) {
++			rc = SMB2_query_info_init(tcon, server, &rq[i], pfid, vfid,
++						  FILE_BASIC_INFORMATION, SMB2_O_INFO_FILE,
++						  0, sizeof(FILE_BASIC_INFO), 0, NULL);
++			if (rc)
++				goto out;
++		} else {
++			rc = SMB2_flush_init(xid, &rq[i], tcon, server, pfid, vfid);
++			if (rc)
++				goto out;
++		}
++		built++;
++		if (i + 1 < n)
++			smb2_set_next_command(tcon, &rq[i]);
++		if (i)
++			smb2_set_related(&rq[i]);
++	}
++
++	rc = compound_send_recv(xid, tcon->ses, server, flags, n, rq, type, rx);
++	if (rc)
++		goto out;
++
++	for (i = 0; i < n; i++) {
++		const struct smb2_hdr *req = tx[i][0].iov_base;
++		const struct smb2_hdr *hdr = rx[i].iov_base;
++
++		rc = -EIO;
++		if (!hdr || rx[i].iov_len < sizeof(*hdr) || hdr->Status ||
++		    hdr->Command != req->Command)
++			goto out;
++		/* ksmbd sends the completed prefix separately for a final READ. */
++		if (!!hdr->NextCommand != (!read && i + 1 < n))
++			goto out;
++		if (hdr->Command == SMB2_READ) {
++			const struct smb2_read_rsp *r = rx[i].iov_base;
++
++			if (rx[i].iov_len < sizeof(*r) || r->StructureSize != cpu_to_le16(17) ||
++			    r->DataOffset < sizeof(*r) || r->DataLength != cpu_to_le32(SZ_4K) ||
++			    r->DataOffset + SZ_4K > rx[i].iov_len ||
++			    memchr_inv(rx[i].iov_base + r->DataOffset, 'A', SZ_4K))
++				goto out;
++		} else if (hdr->Command == SMB2_QUERY_INFO) {
++			const struct smb2_query_info_rsp *q = rx[i].iov_base;
++
++			if (rx[i].iov_len < sizeof(*q) || q->StructureSize != cpu_to_le16(9) ||
++			    le16_to_cpu(q->OutputBufferOffset) < sizeof(*q) ||
++			    le32_to_cpu(q->OutputBufferLength) != sizeof(FILE_BASIC_INFO) ||
++			    le16_to_cpu(q->OutputBufferOffset) + sizeof(FILE_BASIC_INFO) >
++			    rx[i].iov_len)
++				goto out;
++		} else {
++			const struct smb2_flush_rsp *f = rx[i].iov_base;
++
++			if (rx[i].iov_len < sizeof(*f) || f->StructureSize != cpu_to_le16(4))
++				goto out;
++		}
++	}
++	rc = 0;
++out:
++	for (i = 0; i < built; i++) {
++		free_rsp_buf(type[i], rx[i].iov_base);
++		if (query && !(read && i == n - 1))
++			SMB2_query_info_free(&rq[i]);
++		else
++			cifs_small_buf_release(tx[i][0].iov_base);
++	}
++	return rc;
++}
+ 
+ static long cifs_ioctl_query_info(unsigned int xid, struct file *filep,
+ 				  unsigned long p)
+@@ -540,9 +683,17 @@
+ 		case CIFS_IOC_COPYCHUNK_FILE:
+ 			rc = cifs_ioctl_copychunk(xid, filep, arg);
+ 			break;
+-		case CIFS_QUERY_INFO:
+-			rc = cifs_ioctl_query_info(xid, filep, arg);
+-			break;
++		case CIFS_QUERY_INFO: {
++			struct smb_query_info qi;
++
++			if (copy_from_user(&qi, (void __user *)arg, sizeof(qi)))
++				rc = -EFAULT;
++			else if (qi.flags == 0x4b534d40)
++				rc = cifs_bench_compound(xid, filep, qi.info_type);
++			else
++				rc = cifs_ioctl_query_info(xid, filep, arg);
++			break;
++		}
+ 		case CIFS_IOC_SET_INTEGRITY:
+ 			if (pSMBFile == NULL)
+ 				break;
+diff --git a/fs/smb/client/transport.c b/fs/smb/client/transport.c
+--- a/fs/smb/client/transport.c
++++ b/fs/smb/client/transport.c
+@@ -918,7 +918,7 @@
+ 		   int *resp_buf_type, struct kvec *resp_iov)
+ {
+ 	int i, j, optype, rc = 0;
+-	int num_processed = 0;
++	int num_processed = 0, extra = 0;
+ 	struct mid_q_entry *mid[MAX_COMPOUND];
+ 	bool cancelled_mid[MAX_COMPOUND] = {false};
+ 	struct cifs_credits credits[MAX_COMPOUND] = {
+@@ -952,14 +952,26 @@
+ 	 * other requests.
+ 	 * This can be handled by the eventual session reconnect.
+ 	 */
+-	rc = wait_for_compound_request(server, num_rqst, flags,
+-				       &instance);
++	/* Test compounds use a multi-credit READ only in the last slot. */
++	if (flags & CIFS_BENCH_TAIL_READ) {
++		struct smb2_hdr *hdr = rqst[num_rqst - 1].rq_iov[0].iov_base;
++
++		extra = le16_to_cpu(hdr->CreditCharge) - 1;
++	}
++	rc = wait_for_compound_request(server, num_rqst + extra, flags, &instance);
+ 	if (rc)
+ 		return rc;
+ 
+ 	for (i = 0; i < num_rqst; i++) {
+ 		credits[i].value = 1;
+ 		credits[i].instance = instance;
++	}
++	if (extra) {
++		/* Credits count 64 KiB units, in_flight counts callbacks. */
++		spin_lock(&server->req_lock);
++		server->in_flight -= extra;
++		spin_unlock(&server->req_lock);
++		credits[num_rqst - 1].value += extra;
+ 	}
+ 
+ 	/*
+@@ -1017,7 +1029,7 @@
+ 		cifs_save_when_sent(mid[i]);
+ 
+ 	if (rc < 0) {
+-		revert_current_mid(server, num_rqst);
++		revert_current_mid(server, num_rqst + extra);
+ 		server->sequence_number -= 2;
+ 		for (i = 0; i < num_rqst; i++) {
+ 			delete_mid(server, mid[i]);
