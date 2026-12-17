@@ -1,0 +1,38 @@
+From 739de0e3ae665a1fa49be416cbf7150e2e2de2bd Mon Sep 17 00:00:00 2001
+From: ChenXiaoSong <chenxiaosong@kylinos.cn>
+Date: Thu, 17 Dec 2026 01:12:33 +0800
+Subject: [PATCH 03/12] ksmbd: skip the payload reservation for a final
+ compound READ
+
+The READ data and its alignment padding already have their own iov.
+The main buffer needs a gap for that data only if another SMB2 header
+follows. Keep the channel and read size checks and use the small
+reservation when the READ terminates the chain.
+
+With SMB 3.1.1 and a 4 MiB transaction limit a CREATE/READ requesting
+4 MiB drops from 4,194,756 to 1,020 bytes in the main reply buffer.
+The data allocation is unchanged. Compare a short read at EOF and a
+full read, then append CLOSE and check its NextCommand offset.
+
+OpenAI Codex (GPT-6) helped identify this optimization, write the
+patch and prepare the tests.
+---
+ fs/smb/server/smb2pdu.c | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/fs/smb/server/smb2pdu.c b/fs/smb/server/smb2pdu.c
+index ba6fa09a5e18..acc707c0d00a 100644
+--- a/fs/smb/server/smb2pdu.c
++++ b/fs/smb/server/smb2pdu.c
+@@ -1147,6 +1147,8 @@ static size_t smb2_rsp_bound(const struct smb_version_values *vals,
+ 		if (len < *req_size || req->Channel != SMB2_CHANNEL_NONE ||
+ 		    le32_to_cpu(req->Length) > vals->max_read_size)
+ 			return 0;
++		if (!hdr->NextCommand)
++			return min_payload;
+ 		/* The next header offset includes the separate data iov. */
+ 		bound = offsetof(struct smb2_read_rsp, Buffer) + le32_to_cpu(req->Length);
+ 		return max(min_payload, bound);
+-- 
+2.54.0
+

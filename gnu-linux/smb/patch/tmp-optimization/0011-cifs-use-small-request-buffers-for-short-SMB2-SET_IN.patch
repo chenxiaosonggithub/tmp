@@ -1,0 +1,101 @@
+From 8ec37781dbfd67084a30cc5c00962f4f3755c889 Mon Sep 17 00:00:00 2001
+From: ChenXiaoSong <chenxiaosong@kylinos.cn>
+Date: Sat, 12 Dec 2026 20:52:05 +0800
+Subject: [PATCH 11/12] cifs: use small request buffers for short SMB2 SET_INFO
+
+Updating timestamps needs a 96-byte SET_INFO header and 40 bytes of
+file information. Setting EOF needs just eight bytes after the header.
+Both requests currently use a 16,588-byte buffer by default.
+
+Use the 448-byte pool for single-vector SET_INFO requests that fit
+after alignment. Keep the large pool for longer inputs and for rename
+and hard link operations, where encryption can fold a second vector
+containing a pathname into the first. Use the recorded pool for release
+even when the vector count changes.
+
+To compare allocations, enable CONFIG_CIFS_STATS2 and run the following
+in a writable SMB 3.1.1 mount on an idle client.
+
+    f=$(mktemp ./set.XXXXXX)
+    grep -E 'Total Large|SetInfos' /proc/fs/cifs/Stats
+    for i in $(seq 100); do
+        touch -m -d "@$((1700000000 + i))" "$f"
+    done
+    grep -E 'Total Large|SetInfos' /proc/fs/cifs/Stats
+    stat --cached=never -c %Y "$f"
+    rm "$f"
+
+Expect mtime 1700000100 and one fewer large allocation per short
+SET_INFO sent. On a share with xattrs, repeat with seal and round-trip
+user.x values of 341, 342 and 343 bytes to exercise 447-, 448- and
+449-byte requests. Only the last should use a large request buffer.
+
+OpenAI Codex (GPT-6) helped identify this optimization and draft the
+patch and test instructions.
+---
+ fs/smb/client/smb2pdu.c | 22 +++++++++++++++++-----
+ 1 file changed, 17 insertions(+), 5 deletions(-)
+
+diff --git a/fs/smb/client/smb2pdu.c b/fs/smb/client/smb2pdu.c
+index 7a9cf4c1a2b8..3214a1b48adf 100644
+--- a/fs/smb/client/smb2pdu.c
++++ b/fs/smb/client/smb2pdu.c
+@@ -3996,6 +3996,17 @@ smb2_validate_and_copy_iov(unsigned int offset, unsigned int buffer_length,
+ 	return 0;
+ }
+ 
++/*
++ * smb2_set_next_command() may fold all vectors and alignment padding
++ * into the first buffer for encrypted compounds.
++ */
++static int smb2_info_buf_type(const struct smb_rqst *rqst, size_t len)
++{
++	if (rqst->rq_nvec == 1 && len <= round_down(MAX_CIFS_SMALL_BUFFER_SIZE, 8))
++		return CIFS_SMALL_BUFFER;
++	return CIFS_LARGE_BUFFER;
++}
++
+ int
+ SMB2_query_info_init(struct cifs_tcon *tcon, struct TCP_Server_Info *server,
+ 		     struct smb_rqst *rqst,
+@@ -4014,9 +4025,7 @@ SMB2_query_info_init(struct cifs_tcon *tcon, struct TCP_Server_Info *server,
+ 		     len > CIFSMaxBufSize))
+ 		return -EINVAL;
+ 
+-	/* Leave room for compound padding in encrypted requests. */
+-	buf_type = len <= round_down(MAX_CIFS_SMALL_BUFFER_SIZE, 8) ?
+-		CIFS_SMALL_BUFFER : CIFS_LARGE_BUFFER;
++	buf_type = smb2_info_buf_type(rqst, len);
+ 	rc = smb2_req_init(SMB2_QUERY_INFO, tcon, server, (void **)&req,
+ 			   &total_len, buf_type);
+ 	if (rc)
+@@ -5997,13 +6006,16 @@ SMB2_set_info_init(struct cifs_tcon *tcon, struct TCP_Server_Info *server,
+ 	struct smb2_set_info_req *req;
+ 	struct kvec *iov = rqst->rq_iov;
+ 	unsigned int i, total_len;
++	int buf_type;
+ 	int rc;
+ 
++	buf_type = smb2_info_buf_type(rqst, size_add(sizeof(*req), *size));
+ 	rc = smb2_req_init(SMB2_SET_INFO, tcon, server, (void **)&req,
+-			   &total_len, CIFS_LARGE_BUFFER);
++			   &total_len, buf_type);
+ 	if (rc)
+ 		return rc;
+ 
++	rqst->rq_buf_type = buf_type;
+ 	req->hdr.Id.SyncId.ProcessId = cpu_to_le32(pid);
+ 	req->InfoType = info_type;
+ 	req->FileInfoClass = info_class;
+@@ -6034,7 +6046,7 @@ void
+ SMB2_set_info_free(struct smb_rqst *rqst)
+ {
+ 	if (rqst && rqst->rq_iov)
+-		cifs_buf_release(rqst->rq_iov[0].iov_base); /* request */
++		free_rsp_buf(rqst->rq_buf_type, rqst->rq_iov[0].iov_base);
+ }
+ 
+ static int
+-- 
+2.54.0
+

@@ -1,0 +1,110 @@
+From 2d2508e359d8a8753a245430e8fae7abb1c2099a Mon Sep 17 00:00:00 2001
+From: ChenXiaoSong <chenxiaosong@kylinos.cn>
+Date: Sat, 12 Dec 2026 20:51:13 +0800
+Subject: [PATCH 02/12] ksmbd: convert short POSIX query names directly into
+ the reply
+
+Each POSIX file query allocates a temporary UTF-16 pathname and copies
+it into the response when the name fits. Skip the leading backslash
+without moving the pathname and convert directly into the reply when
+there is space for the worst-case conversion and the terminating NUL.
+For a 64-byte ASCII pathname this saves one 130-byte allocation and a
+128-byte copy, in addition to the move.
+
+Keep the temporary buffer for longer names. Decide whether to send
+the name inline or in a separate iov using its converted length, since
+the terminator is omitted from the wire and a multibyte name can shrink
+during conversion. Keep compound replies inline.
+
+On a POSIX mount, run stat --cached=never on open descriptors with
+short names and 127-, 128- and 129-character share-relative ASCII
+names. Check the size and compare temporary pathname allocations.
+
+OpenAI Codex (GPT-6) helped identify this optimization and draft the
+patch and test instructions.
+---
+ fs/smb/server/smb2pdu.c | 47 ++++++++++++-----------------------------
+ 1 file changed, 13 insertions(+), 34 deletions(-)
+
+diff --git a/fs/smb/server/smb2pdu.c b/fs/smb/server/smb2pdu.c
+index 1c1ac638f341..ba6fa09a5e18 100644
+--- a/fs/smb/server/smb2pdu.c
++++ b/fs/smb/server/smb2pdu.c
+@@ -8275,12 +8275,10 @@ static int find_file_posix_info(struct ksmbd_work *work,
+ 	vfsgid_t vfsgid = i_gid_into_vfsgid(idmap, inode);
+ 	struct kstat stat;
+ 	char *filename;
+-	__le16 *utf16_name;
+ 	__le32 *filename_len;
+-	size_t name_bytes;
+ 	u64 time;
+ 	int fixed_len = SMB311_POSIX_QINFO_FIXED_SIZE;
+-	int max_len, conv_len, ret;
++	int max_len, name_bytes, ret;
+ 
+ 	if (!(fp->daccess & FILE_READ_ATTRIBUTES_LE)) {
+ 		pr_err("no right to read the attributes : 0x%x\n",
+@@ -8302,37 +8300,22 @@ static int find_file_posix_info(struct ksmbd_work *work,
+ 					   &fp->filp->f_path);
+ 	if (IS_ERR(filename))
+ 		return PTR_ERR(filename);
+-	if (filename[0] == '\\')
+-		memmove(filename, filename + 1, strlen(filename));
+-	name_bytes = strlen(filename);
+-	utf16_name = kmalloc_objs(*utf16_name, name_bytes + 1,
+-				  KSMBD_DEFAULT_GFP);
+-	if (!utf16_name) {
+-		kfree(filename);
+-		return -ENOMEM;
+-	}
+-	conv_len = smbConvertToUTF16(utf16_name, filename, name_bytes,
+-				      work->conn->local_nls, 0);
++	file_info = (struct smb311_posix_qinfo *)rsp->Buffer;
++	name_bytes = smb2_encode_query_name(work, filename + (filename[0] == '\\'),
++					    &file_info->Sids[36], max_len - fixed_len,
++					    name_iov);
+ 	kfree(filename);
+-	if (conv_len < 0) {
+-		kfree(utf16_name);
+-		return conv_len;
+-	}
+-	name_bytes = conv_len * sizeof(*utf16_name);
+-	if (name_bytes > max_len - fixed_len) {
+-		/* Keep the pathname inline in compound replies for padding and chaining. */
+-		if (work->next_smb2_rcv_hdr_off || req->hdr.NextCommand ||
+-		    name_bytes > le32_to_cpu(req->OutputBufferLength) - fixed_len) {
+-			kfree(utf16_name);
+-			rsp->hdr.Status = STATUS_INFO_LENGTH_MISMATCH;
+-			return -EINVAL;
+-		}
++	if (name_bytes < 0)
++		return name_bytes;
+ 
+-		name_iov->iov_base = utf16_name;
+-		name_iov->iov_len = name_bytes;
++	/* Keep compound pathnames inline for padding and chaining. */
++	if (name_iov->iov_base &&
++	    (work->next_smb2_rcv_hdr_off || req->hdr.NextCommand ||
++	     name_bytes > le32_to_cpu(req->OutputBufferLength) - fixed_len)) {
++		rsp->hdr.Status = STATUS_INFO_LENGTH_MISMATCH;
++		return -EINVAL;
+ 	}
+ 
+-	file_info = (struct smb311_posix_qinfo *)rsp->Buffer;
+ 	file_info->CreationTime = cpu_to_le64(fp->create_time);
+ 	time = ksmbd_UnixTimeToNT(stat.atime);
+ 	file_info->LastAccessTime = cpu_to_le64(time);
+@@ -8388,10 +8371,6 @@ static int find_file_posix_info(struct ksmbd_work *work,
+ 	id_to_sid(from_kgid_munged(&init_user_ns, vfsgid_into_kgid(vfsgid)),
+ 		  SIDUNIX_GROUP, (struct smb_sid *)&file_info->Sids[16]);
+ 	filename_len = (__le32 *)&file_info->Sids[32];
+-	if (!name_iov->iov_base) {
+-		memcpy(&file_info->Sids[36], utf16_name, name_bytes);
+-		kfree(utf16_name);
+-	}
+ 	*filename_len = cpu_to_le32(name_bytes);
+ 	rsp->OutputBufferLength = cpu_to_le32(fixed_len + name_bytes);
+ 
+-- 
+2.54.0
+

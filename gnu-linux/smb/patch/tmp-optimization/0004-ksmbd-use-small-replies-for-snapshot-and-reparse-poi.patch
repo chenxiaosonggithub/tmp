@@ -1,0 +1,44 @@
+From 77db38a51d9b7838c7bbad8784cc350090ee9668 Mon Sep 17 00:00:00 2001
+From: ChenXiaoSong <chenxiaosong@kylinos.cn>
+Date: Thu, 17 Dec 2026 01:12:52 +0800
+Subject: [PATCH 04/12] ksmbd: use small replies for snapshot and reparse point
+ queries
+
+The current snapshot handler returns an empty 16-byte array header.
+GET_REPARSE_POINT only returns the eight-byte tag header and sets
+ReparseDataLength to zero. Both handlers check the available output
+space before writing and both fit the fixed FSCTL reservation.
+
+A 16 KiB output allowance now needs a standalone buffer of 448 bytes
+instead of 16,500. Check the empty results and repeat with output
+limits one byte below each header size to exercise the error paths.
+
+OpenAI Codex (GPT-6) helped identify this optimization, write the
+patch and prepare the tests.
+---
+ fs/smb/server/smb2pdu.c | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/fs/smb/server/smb2pdu.c b/fs/smb/server/smb2pdu.c
+index acc707c0d00a..ece8ed6524cf 100644
+--- a/fs/smb/server/smb2pdu.c
++++ b/fs/smb/server/smb2pdu.c
+@@ -1029,13 +1029,13 @@ static size_t smb2_ioctl_rsp_bound(const struct smb_version_values *vals,
+ 	case FSCTL_SET_ZERO_DATA:
+ 	case FSCTL_FILE_LEVEL_TRIM:
+ 	case FSCTL_DUPLICATE_EXTENTS_TO_FILE:
++	case FSCTL_SRV_ENUM_SNAPS:
++	case FSCTL_GET_REPARSE_POINT:
+ 		/* The largest fixed result is the object ID buffer. */
+ 		return hdr_len + sizeof(struct file_object_buf_type1_ioctl_rsp);
+-	case FSCTL_SRV_ENUM_SNAPS:
+ 	case FSCTL_PIPE_TRANSCEIVE:
+ 	case FSCTL_QUERY_NETWORK_INTERFACE_INFO:
+ 	case FSCTL_QUERY_ALLOCATED_RANGES:
+-	case FSCTL_GET_REPARSE_POINT:
+ 		return hdr_len + min(le32_to_cpu(req->MaxOutputResponse),
+ 				     vals->max_trans_size);
+ 	default:
+-- 
+2.54.0
+

@@ -1,0 +1,70 @@
+From d9cfd3031219758145224b2dabc6fff7f2d29650 Mon Sep 17 00:00:00 2001
+From: ChenXiaoSong <chenxiaosong@kylinos.cn>
+Date: Thu, 17 Dec 2026 01:13:12 +0800
+Subject: [PATCH 12/12] cifs: size the compression sample buffer for alternate
+ blocks
+
+collect_sample() copies every other complete 2 KiB block and can
+stop earlier on systems with larger pages. Bound the allocation
+by the number of blocks it can copy and retain the 4 MiB sample
+limit. A 4 MiB write now needs a 2 MiB sample buffer.
+
+Stop once the buffer is full. Skip zeroing it since the heuristic
+only inspects bytes successfully copied from the iterator.
+
+A userspace comparison with a simulated iterator matched the old
+sample bytes, lengths and copy errors in 63,463 cases with page
+sizes from 4 KiB to 64 KiB.
+
+OpenAI Codex (GPT-6) helped identify this optimization, write the
+patch and prepare the tests.
+---
+ fs/smb/client/compress.c | 12 +++++-------
+ 1 file changed, 5 insertions(+), 7 deletions(-)
+
+diff --git a/fs/smb/client/compress.c b/fs/smb/client/compress.c
+index 8f0860970741..cea4b72c5ca2 100644
+--- a/fs/smb/client/compress.c
++++ b/fs/smb/client/compress.c
+@@ -34,7 +34,7 @@
+  * Read that file for better and more detailed explanation of the calculations.
+  *
+  * The algorithms are ran in a collected sample of the input (uncompressed) data.
+- * The sample is formed of 2K reads in PAGE_SIZE intervals, with a maximum size of 4M.
++ * The sample consists of alternating 2K reads and 2K gaps, up to 4M of data.
+  *
+  * Parsing the sample goes from "low-hanging fruits" (fastest algorithms, likely compressible)
+  * to "need more analysis" (likely uncompressible).
+@@ -166,7 +166,7 @@ static int collect_sample(const struct iov_iter *source, ssize_t max, u8 *sample
+ 	struct iov_iter iter = *source;
+ 	size_t s = 0;
+ 
+-	while (iov_iter_count(&iter) >= SZ_2K) {
++	while (max && iov_iter_count(&iter) >= SZ_2K) {
+ 		size_t part = umin(umin(iov_iter_count(&iter), SZ_2K), max);
+ 		size_t n;
+ 
+@@ -209,17 +209,15 @@ static bool is_compressible(const struct iov_iter *data)
+ 	if (unlikely(len < read_size))
+ 		return ret;
+ 
+-	if (len - read_size > max)
+-		len = max;
+-
+-	sample = kvzalloc(len, GFP_KERNEL);
++	/* collect_sample() copies at most every other full 2K block. */
++	len = min(DIV_ROUND_UP(len / read_size, 2) * read_size, max);
++	sample = kvmalloc(len, GFP_KERNEL);
+ 	if (!sample) {
+ 		WARN_ON_ONCE(1);
+ 
+ 		return ret;
+ 	}
+ 
+-	/* Sample 2K bytes per page of the uncompressed data. */
+ 	i = collect_sample(data, len, sample);
+ 	if (i <= 0) {
+ 		WARN_ON_ONCE(1);
+-- 
+2.54.0
+

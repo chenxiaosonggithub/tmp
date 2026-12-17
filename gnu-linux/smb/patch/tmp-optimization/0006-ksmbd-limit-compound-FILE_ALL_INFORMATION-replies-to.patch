@@ -1,0 +1,92 @@
+From 5464a9d8576056b038bfe4ac8c98a9a0b0281838 Mon Sep 17 00:00:00 2001
+From: ChenXiaoSong <chenxiaosong@kylinos.cn>
+Date: Thu, 17 Dec 2026 01:11:56 +0800
+Subject: [PATCH 06/12] ksmbd: limit compound FILE_ALL_INFORMATION replies to
+ the output size
+
+A client that needs just the fixed fields can request a short reply.
+Reserve at most OutputBufferLength for the file information, retaining
+the PATH_MAX bound for large requests. Reuse the truncated compound
+name handling for paths that need more space during conversion.
+
+For SMB 3.1.1 this reduces the CREATE/QUERY_INFO/CLOSE allocation
+from 9,388 to 1,468 bytes with a 128-byte output limit. Check a long
+path with that limit and verify STATUS_BUFFER_OVERFLOW, the uncut
+FileNameLength and the following CLOSE response.
+
+OpenAI Codex (GPT-6) helped identify this optimization, write the
+patch and prepare the tests.
+---
+ fs/smb/server/smb2pdu.c | 20 +++++++++-----------
+ 1 file changed, 9 insertions(+), 11 deletions(-)
+
+diff --git a/fs/smb/server/smb2pdu.c b/fs/smb/server/smb2pdu.c
+index d97fa6fcb889..da771cba0bac 100644
+--- a/fs/smb/server/smb2pdu.c
++++ b/fs/smb/server/smb2pdu.c
+@@ -1073,8 +1073,8 @@ static size_t smb2_query_info_rsp_bound(const struct smb_version_values *vals,
+ 	case FILE_ALL_INFORMATION:
+ 		if (!compound)
+ 			return min_payload;
+-		/* The entire pathname is converted before checking the limit. */
+-		return hdr_len + offsetof(struct smb2_file_all_info, FileName) + path_len;
++		return hdr_len + min_t(size_t, le32_to_cpu(req->OutputBufferLength),
++				       offsetof(struct smb2_file_all_info, FileName) + path_len);
+ 	case SMB_FIND_FILE_POSIX_INFO:
+ 		if (!compound)
+ 			return min_payload;
+@@ -7748,8 +7748,6 @@ static int smb2_encode_query_name(struct ksmbd_work *work, const char *name,
+ 	int ret;
+ 
+ 	if ((len + 1) * sizeof(*tmp) > avail) {
+-		if (!name_iov)
+-			return -EINVAL;
+ 		tmp = kmalloc_objs(*tmp, len + 1, KSMBD_DEFAULT_GFP);
+ 		if (!tmp)
+ 			return -ENOMEM;
+@@ -8381,6 +8379,7 @@ static int smb2_get_info_file(struct ksmbd_work *work,
+ 			      struct smb2_query_info_rsp *rsp)
+ {
+ 	struct kvec name_iov = {};
++	bool compound = work->next_smb2_rcv_hdr_off || req->hdr.NextCommand;
+ 	struct ksmbd_file *fp;
+ 	int fileinfoclass = 0;
+ 	int rc = 0;
+@@ -8431,12 +8430,9 @@ static int smb2_get_info_file(struct ksmbd_work *work,
+ 		get_file_alignment_info(rsp, work->response_buf);
+ 		break;
+ 
+-	case FILE_ALL_INFORMATION: {
+-		bool compound = work->next_smb2_rcv_hdr_off || req->hdr.NextCommand;
+-
+-		rc = get_file_all_info(work, rsp, fp, compound ? NULL : &name_iov);
++	case FILE_ALL_INFORMATION:
++		rc = get_file_all_info(work, rsp, fp, &name_iov);
+ 		break;
+-	}
+ 
+ 	case FILE_ALTERNATE_NAME_INFORMATION:
+ 		get_file_alternate_info(work, rsp, fp, work->response_buf);
+@@ -8527,8 +8523,7 @@ static int smb2_get_info_file(struct ksmbd_work *work,
+ 
+ 		/* OutputBufferLength includes the pathname carried in name_iov. */
+ 		inline_len -= name_iov.iov_len;
+-		if (name_iov.iov_len &&
+-		    (work->next_smb2_rcv_hdr_off || req->hdr.NextCommand)) {
++		if (compound && name_iov.iov_len) {
+ 			/* Keep the truncated name inline for compound padding. */
+ 			int avail = smb2_resp_buf_len(work, sizeof(*rsp) + inline_len);
+ 
+@@ -8540,6 +8535,9 @@ static int smb2_get_info_file(struct ksmbd_work *work,
+ 			inline_len += name_iov.iov_len;
+ 			name_iov.iov_len = 0;
+ 		}
++		/* An earlier name conversion can extend past its truncated reply. */
++		if (compound && !IS_ALIGNED(inline_len, 8))
++			memset(rsp->Buffer + inline_len, 0, ALIGN(inline_len, 8) - inline_len);
+ 		rc = ksmbd_iov_pin_rsp_read(work, rsp,
+ 					    offsetof(struct smb2_query_info_rsp, Buffer) +
+ 					    inline_len, name_iov.iov_base,
+-- 
+2.54.0
+

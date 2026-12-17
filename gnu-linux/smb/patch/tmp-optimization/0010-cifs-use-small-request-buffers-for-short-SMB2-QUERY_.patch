@@ -1,0 +1,185 @@
+From 6e12a7b31f81fe36c2de29187daa3b89c1995118 Mon Sep 17 00:00:00 2001
+From: ChenXiaoSong <chenxiaosong@kylinos.cn>
+Date: Sat, 12 Dec 2026 20:51:58 +0800
+Subject: [PATCH 10/12] cifs: use small request buffers for short SMB2
+ QUERY_INFO
+
+FILE_ALL_INFORMATION and POSIX file queries send 104 bytes when
+there is no input buffer. Each request holds a large pool object
+until the reply arrives. At the default CIFSMaxBufSize this reserves
+16,588 bytes even though the client receives the reply separately.
+
+Choose the 448-byte pool when the query and its input fit, allowing
+for the alignment padding added to encrypted compounds. Record the
+pool in smb_rqst so cleanup works even after in-place encryption.
+Use the small pool directly for fixed-size filesystem queries.
+
+To compare pool usage, enable CONFIG_CIFS_STATS2 and run the following
+in a writable SMB 3.1.1 mount with actimeo=0 on an idle client.
+
+    f=$(mktemp ./query.XXXXXX)
+    printf hello > "$f"
+    grep -E 'Total Large|QueryInfos' /proc/fs/cifs/Stats
+    for i in $(seq 100); do
+        stat --cached=never -c %s "$f"
+    done
+    df "$f"
+    grep -E 'Total Large|QueryInfos' /proc/fs/cifs/Stats
+    rm "$f"
+
+Each stat should print 5. Expect one fewer large allocation and one
+more small allocation per short QUERY_INFO sent. Repeat with POSIX
+extensions and with seal.
+
+OpenAI Codex (GPT-6) helped identify this optimization and draft the
+patch and test instructions.
+---
+ fs/smb/client/cifsglob.h |  1 +
+ fs/smb/client/smb2pdu.c  | 51 +++++++++++++++++++++++-----------------
+ 2 files changed, 31 insertions(+), 21 deletions(-)
+
+diff --git a/fs/smb/client/cifsglob.h b/fs/smb/client/cifsglob.h
+index 3bfa9b1bacf5..6e48da63fd68 100644
+--- a/fs/smb/client/cifsglob.h
++++ b/fs/smb/client/cifsglob.h
+@@ -289,6 +289,7 @@ struct cifs_open_info_data {
+ struct smb_rqst {
+ 	struct kvec	*rq_iov;	/* array of kvecs */
+ 	unsigned int	rq_nvec;	/* number of kvecs in array */
++	int		rq_buf_type;	/* Pool for QUERY_INFO or SET_INFO iov[0] */
+ 	struct iov_iter	rq_iter;	/* Data iterator */
+ 	struct folio_queue *rq_buffer;	/* Buffer for encryption */
+ };
+diff --git a/fs/smb/client/smb2pdu.c b/fs/smb/client/smb2pdu.c
+index 8d6c11099f6a..7a9cf4c1a2b8 100644
+--- a/fs/smb/client/smb2pdu.c
++++ b/fs/smb/client/smb2pdu.c
+@@ -582,18 +582,13 @@ fill_small_buf(__le16 smb2_command, struct cifs_tcon *tcon,
+  */
+ static int __smb2_plain_req_init(__le16 smb2_command, struct cifs_tcon *tcon,
+ 				 struct TCP_Server_Info *server,
+-				 void **request_buf, unsigned int *total_len)
++				 void **request_buf, unsigned int *total_len,
++				 int buf_type)
+ {
+-	/* BB eventually switch this to SMB2 specific small buf size */
+-	switch (smb2_command) {
+-	case SMB2_SET_INFO:
+-	case SMB2_QUERY_INFO:
++	if (buf_type == CIFS_LARGE_BUFFER)
+ 		*request_buf = cifs_buf_get();
+-		break;
+-	default:
++	else
+ 		*request_buf = cifs_small_buf_get();
+-		break;
+-	}
+ 	if (*request_buf == NULL) {
+ 		/* BB should we add a retry in here if not a writepage? */
+ 		return -ENOMEM;
+@@ -612,9 +607,9 @@ static int __smb2_plain_req_init(__le16 smb2_command, struct cifs_tcon *tcon,
+ 	return 0;
+ }
+ 
+-static int smb2_plain_req_init(__le16 smb2_command, struct cifs_tcon *tcon,
+-			       struct TCP_Server_Info *server,
+-			       void **request_buf, unsigned int *total_len)
++static int smb2_req_init(__le16 smb2_command, struct cifs_tcon *tcon,
++			 struct TCP_Server_Info *server, void **request_buf,
++			 unsigned int *total_len, int buf_type)
+ {
+ 	int rc;
+ 
+@@ -623,7 +618,15 @@ static int smb2_plain_req_init(__le16 smb2_command, struct cifs_tcon *tcon,
+ 		return rc;
+ 
+ 	return __smb2_plain_req_init(smb2_command, tcon, server, request_buf,
+-				     total_len);
++				     total_len, buf_type);
++}
++
++static int smb2_plain_req_init(__le16 smb2_command, struct cifs_tcon *tcon,
++			       struct TCP_Server_Info *server,
++			       void **request_buf, unsigned int *total_len)
++{
++	return smb2_req_init(smb2_command, tcon, server, request_buf, total_len,
++			     CIFS_SMALL_BUFFER);
+ }
+ 
+ /* As smb2_plain_req_init(), but fail fast instead of waiting for reconnect. */
+@@ -638,7 +641,7 @@ static int smb2_io_req_init(__le16 smb2_command, struct cifs_tcon *tcon,
+ 		return rc;
+ 
+ 	return __smb2_plain_req_init(smb2_command, tcon, server, request_buf,
+-				     total_len);
++				     total_len, CIFS_SMALL_BUFFER);
+ }
+ 
+ static int smb2_ioctl_req_init(u32 opcode, struct cifs_tcon *tcon,
+@@ -655,7 +658,8 @@ static int smb2_ioctl_req_init(u32 opcode, struct cifs_tcon *tcon,
+ 	    (opcode == FSCTL_QUERY_NETWORK_INTERFACE_INFO &&
+ 	     (tcon->ses->flags & CIFS_SES_FLAGS_PENDING_QUERY_INTERFACES)))
+ 		return __smb2_plain_req_init(SMB2_IOCTL, tcon, server,
+-					     request_buf, total_len);
++					     request_buf, total_len,
++					     CIFS_SMALL_BUFFER);
+ 
+ 	return smb2_plain_req_init(SMB2_IOCTL, tcon, server,
+ 				   request_buf, total_len);
+@@ -4003,17 +4007,22 @@ SMB2_query_info_init(struct cifs_tcon *tcon, struct TCP_Server_Info *server,
+ 	struct kvec *iov = rqst->rq_iov;
+ 	unsigned int total_len;
+ 	size_t len;
++	int buf_type;
+ 	int rc;
+ 
+ 	if (unlikely(check_add_overflow(input_len, sizeof(*req), &len) ||
+ 		     len > CIFSMaxBufSize))
+ 		return -EINVAL;
+ 
+-	rc = smb2_plain_req_init(SMB2_QUERY_INFO, tcon, server,
+-				 (void **) &req, &total_len);
++	/* Leave room for compound padding in encrypted requests. */
++	buf_type = len <= round_down(MAX_CIFS_SMALL_BUFFER_SIZE, 8) ?
++		CIFS_SMALL_BUFFER : CIFS_LARGE_BUFFER;
++	rc = smb2_req_init(SMB2_QUERY_INFO, tcon, server, (void **)&req,
++			   &total_len, buf_type);
+ 	if (rc)
+ 		return rc;
+ 
++	rqst->rq_buf_type = buf_type;
+ 	req->InfoType = info_type;
+ 	req->FileInfoClass = info_class;
+ 	req->PersistentFileId = persistent_fid;
+@@ -4038,7 +4047,7 @@ void
+ SMB2_query_info_free(struct smb_rqst *rqst)
+ {
+ 	if (rqst && rqst->rq_iov)
+-		cifs_buf_release(rqst->rq_iov[0].iov_base); /* request */
++		free_rsp_buf(rqst->rq_buf_type, rqst->rq_iov[0].iov_base);
+ }
+ 
+ static int
+@@ -5990,8 +5999,8 @@ SMB2_set_info_init(struct cifs_tcon *tcon, struct TCP_Server_Info *server,
+ 	unsigned int i, total_len;
+ 	int rc;
+ 
+-	rc = smb2_plain_req_init(SMB2_SET_INFO, tcon, server,
+-				 (void **) &req, &total_len);
++	rc = smb2_req_init(SMB2_SET_INFO, tcon, server, (void **)&req,
++			   &total_len, CIFS_LARGE_BUFFER);
+ 	if (rc)
+ 		return rc;
+ 
+@@ -6299,7 +6308,7 @@ build_qfs_info_req(struct kvec *iov, struct cifs_tcon *tcon,
+ 
+ static inline void free_qfs_info_req(struct kvec *iov)
+ {
+-	cifs_buf_release(iov->iov_base);
++	cifs_small_buf_release(iov->iov_base);
+ }
+ 
+ int
+-- 
+2.54.0
+

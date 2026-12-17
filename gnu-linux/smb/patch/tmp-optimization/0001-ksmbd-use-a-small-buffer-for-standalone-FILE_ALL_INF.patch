@@ -1,0 +1,115 @@
+From 6605b7daee452ac8b0334561d5a04624a7e8fa3f Mon Sep 17 00:00:00 2001
+From: ChenXiaoSong <chenxiaosong@kylinos.cn>
+Date: Sat, 12 Dec 2026 20:51:34 +0800
+Subject: [PATCH 01/12] ksmbd: use a small buffer for standalone
+ FILE_ALL_INFORMATION
+
+A standalone FILE_ALL_INFORMATION reply reserves 8368 bytes for the
+response header, fixed fields and a PATH_MAX pathname in UTF-16. Use
+the 448-byte response buffer instead. It leaves 272 bytes for the
+pathname and allows direct conversion of up to 135 ASCII characters
+including the leading backslash, plus a terminating NUL.
+
+Reuse the helper to convert query names and send longer names in
+a separate iov. This adds an allocation for long names and an extra
+iov when the converted pathname exceeds the inline space. Preserve
+the full FileNameLength on STATUS_BUFFER_OVERFLOW and trim the iov to
+the bytes the client requested. Keep the existing inline reservation
+for compound replies so padding and chaining stay unchanged.
+
+On a nounix mount, query an open descriptor with stat --cached=never.
+Compare the response size and file attributes for a short name and a
+200-character name. Repeat with signing and encryption.
+
+OpenAI Codex (GPT-6) helped identify this optimization and draft the
+patch and test instructions.
+---
+ fs/smb/server/smb2pdu.c | 30 +++++++++++++++++-------------
+ 1 file changed, 17 insertions(+), 13 deletions(-)
+
+diff --git a/fs/smb/server/smb2pdu.c b/fs/smb/server/smb2pdu.c
+index f03cd7282395..1c1ac638f341 100644
+--- a/fs/smb/server/smb2pdu.c
++++ b/fs/smb/server/smb2pdu.c
+@@ -1070,6 +1070,8 @@ static size_t smb2_query_info_rsp_bound(const struct smb_version_values *vals,
+ 
+ 	switch (req->FileInfoClass) {
+ 	case FILE_ALL_INFORMATION:
++		if (!compound)
++			return min_payload;
+ 		/* The entire pathname is converted before checking the limit. */
+ 		return hdr_len + offsetof(struct smb2_file_all_info, FileName) + path_len;
+ 	case SMB_FIND_FILE_POSIX_INFO:
+@@ -7776,9 +7778,8 @@ static int smb2_encode_query_name(struct ksmbd_work *work, const char *name,
+ static int get_file_all_info(struct ksmbd_work *work,
+ 			     struct smb2_query_info_rsp *rsp,
+ 			     struct ksmbd_file *fp,
+-			     void *rsp_org)
++			     struct kvec *name_iov)
+ {
+-	struct ksmbd_conn *conn = work->conn;
+ 	struct smb2_file_all_info *file_info;
+ 	unsigned int delete_pending;
+ 	bool file_pending;
+@@ -7786,7 +7787,7 @@ static int get_file_all_info(struct ksmbd_work *work,
+ 	int conv_len;
+ 	char *filename;
+ 	u64 time;
+-	int ret, buf_free_len, filename_len;
++	int ret, buf_free_len;
+ 
+ 	if (!(fp->daccess & FILE_READ_ATTRIBUTES_LE)) {
+ 		ksmbd_debug(SMB, "no right to read the attributes : 0x%x\n",
+@@ -7798,11 +7799,10 @@ static int get_file_all_info(struct ksmbd_work *work,
+ 	if (IS_ERR(filename))
+ 		return PTR_ERR(filename);
+ 
+-	filename_len = strlen(filename);
+ 	buf_free_len = smb2_resp_buf_len(work,
+ 			offsetof(struct smb2_query_info_rsp, Buffer) +
+ 			offsetof(struct smb2_file_all_info, FileName));
+-	if (buf_free_len < (filename_len + 1) * 2) {
++	if (buf_free_len < 0) {
+ 		kfree(filename);
+ 		return -EINVAL;
+ 	}
+@@ -7849,14 +7849,15 @@ static int get_file_all_info(struct ksmbd_work *work,
+ 		file_info->CurrentByteOffset = cpu_to_le64(fp->stream.pos);
+ 	file_info->Mode = fp->coption;
+ 	file_info->AlignmentRequirement = 0;
+-	conv_len = smbConvertToUTF16((__le16 *)file_info->FileName, filename,
+-				     min(filename_len, PATH_MAX),
+-				     conn->local_nls, 0);
+-	conv_len *= 2;
++	conv_len = smb2_encode_query_name(work, filename, file_info->FileName,
++					  buf_free_len, name_iov);
++	kfree(filename);
++	if (conv_len < 0)
++		return conv_len;
++
+ 	file_info->FileNameLength = cpu_to_le32(conv_len);
+ 	rsp->OutputBufferLength =
+-		cpu_to_le32(sizeof(struct smb2_file_all_info) + conv_len - 1);
+-	kfree(filename);
++		cpu_to_le32(offsetof(struct smb2_file_all_info, FileName) + conv_len);
+ 	return 0;
+ }
+ 
+@@ -8452,9 +8453,12 @@ static int smb2_get_info_file(struct ksmbd_work *work,
+ 		get_file_alignment_info(rsp, work->response_buf);
+ 		break;
+ 
+-	case FILE_ALL_INFORMATION:
+-		rc = get_file_all_info(work, rsp, fp, work->response_buf);
++	case FILE_ALL_INFORMATION: {
++		bool compound = work->next_smb2_rcv_hdr_off || req->hdr.NextCommand;
++
++		rc = get_file_all_info(work, rsp, fp, compound ? NULL : &name_iov);
+ 		break;
++	}
+ 
+ 	case FILE_ALTERNATE_NAME_INFORMATION:
+ 		get_file_alternate_info(work, rsp, fp, work->response_buf);
+-- 
+2.54.0
+

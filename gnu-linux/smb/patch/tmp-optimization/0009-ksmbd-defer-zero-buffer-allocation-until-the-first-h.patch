@@ -1,0 +1,71 @@
+From 2647ce6a194bd1b17c2424fa22b51a899af80df1 Mon Sep 17 00:00:00 2001
+From: ChenXiaoSong <chenxiaosong@kylinos.cn>
+Date: Thu, 17 Dec 2026 01:13:11 +0800
+Subject: [PATCH 09/12] ksmbd: defer zero buffer allocation until the first
+ hole
+
+Clearing the sparse attribute allocates and zeroes 64 KiB even on
+a fully allocated file. Wait until SEEK_HOLE and SEEK_DATA identify
+a nonempty range. Bound the reusable buffer by the distance from
+that hole to EOF so a short first hole does not limit later writes.
+
+This avoids the allocation for files without holes. A file with
+only a final 4 KiB hole needs just 4 KiB. Check both cases and a
+file with several holes, verifying the contents after clearing
+the attribute.
+
+OpenAI Codex (GPT-6) helped identify this optimization, write the
+patch and prepare the tests.
+---
+ fs/smb/server/vfs.c | 18 ++++++++++++------
+ 1 file changed, 12 insertions(+), 6 deletions(-)
+
+diff --git a/fs/smb/server/vfs.c b/fs/smb/server/vfs.c
+index 4c089365b57e..f58bc3d897d6 100644
+--- a/fs/smb/server/vfs.c
++++ b/fs/smb/server/vfs.c
+@@ -1141,7 +1141,8 @@ int ksmbd_vfs_zero_holes(struct ksmbd_file *fp)
+ 	struct file *f = fp->filp;
+ 	const struct cred *saved_cred;
+ 	loff_t size, pos = 0;
+-	char *zero_buf;
++	char *zero_buf = NULL;
++	size_t buf_size = 0;
+ 	int err;
+ 
+ 	err = file_write_and_wait(f);
+@@ -1157,10 +1158,6 @@ int ksmbd_vfs_zero_holes(struct ksmbd_file *fp)
+ 	 * reports as holes. Write zeroes into each hole so that clearing the
+ 	 * sparse attribute leaves the file fully allocated.
+ 	 */
+-	zero_buf = kvzalloc(SZ_64K, GFP_KERNEL);
+-	if (!zero_buf)
+-		return -ENOMEM;
+-
+ 	saved_cred = override_creds(f->f_cred);
+ 	while (pos < size) {
+ 		loff_t data, hole;
+@@ -1186,10 +1183,19 @@ int ksmbd_vfs_zero_holes(struct ksmbd_file *fp)
+ 			goto out;
+ 		}
+ 
++		if (!zero_buf) {
++			buf_size = min_t(loff_t, size - hole, SZ_64K);
++			zero_buf = kvzalloc(buf_size, GFP_KERNEL);
++			if (!zero_buf) {
++				err = -ENOMEM;
++				goto out;
++			}
++		}
++
+ 		pos = hole;
+ 		while (pos < data) {
+ 			ssize_t written;
+-			size_t count = min_t(loff_t, data - pos, SZ_64K);
++			size_t count = min_t(loff_t, data - pos, buf_size);
+ 
+ 			written = kernel_write(f, zero_buf, count, &pos);
+ 			if (written < 0) {
+-- 
+2.54.0
+

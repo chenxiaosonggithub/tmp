@@ -1,0 +1,81 @@
+From 749d2289f909230575dfe6aa78424991daae96b4 Mon Sep 17 00:00:00 2001
+From: ChenXiaoSong <chenxiaosong@kylinos.cn>
+Date: Thu, 17 Dec 2026 01:24:27 +0800
+Subject: [PATCH 05/12] ksmbd: read extended attribute values directly into the
+ reply
+
+smb2_get_ea() allocates a temporary buffer for every value, including
+values too large to return. A 3072-byte attribute needs a 3073-byte
+allocation in addition to the storage already reserved for the reply.
+
+Keep the existing size lookup, check the remaining space before reading
+the value and pass the destination in the reply to vfs_getxattr().
+This saves the allocation and copy for each returned attribute. Use
+the length returned by the second lookup if the value shrinks.
+
+OpenAI Codex (GPT-6) helped identify this optimization, write the
+patch and prepare the tests.
+---
+ fs/smb/server/smb2pdu.c | 23 ++++++++++-------------
+ 1 file changed, 10 insertions(+), 13 deletions(-)
+
+diff --git a/fs/smb/server/smb2pdu.c b/fs/smb/server/smb2pdu.c
+index ece8ed6524cf..d97fa6fcb889 100644
+--- a/fs/smb/server/smb2pdu.c
++++ b/fs/smb/server/smb2pdu.c
+@@ -21,6 +21,7 @@
+ #include <linux/timekeeping.h>
+ #include <linux/unaligned.h>
+ #include <linux/vmalloc.h>
++#include <linux/xattr.h>
+ 
+ #include "glob.h"
+ #include "../common/smbfsctl.h"
+@@ -7475,7 +7476,7 @@ static int smb2_get_ea(struct ksmbd_work *work, struct ksmbd_file *fp,
+ 		       struct smb2_query_info_rsp *rsp, void *rsp_org)
+ {
+ 	struct smb2_ea_info *eainfo, *prev_eainfo;
+-	char *name, *ptr, *xattr_list = NULL, *buf;
++	char *name, *ptr, *xattr_list = NULL;
+ 	int rc, name_len, value_len, xattr_list_len, idx;
+ 	ssize_t buf_free_len, alignment_bytes, next_offset, rsp_data_cnt = 0;
+ 	struct smb2_ea_info_req *ea_req = NULL;
+@@ -7559,12 +7560,16 @@ static int smb2_get_ea(struct ksmbd_work *work, struct ksmbd_file *fp,
+ 		if (!strncmp(name, XATTR_USER_PREFIX, XATTR_USER_PREFIX_LEN))
+ 			name_len -= XATTR_USER_PREFIX_LEN;
+ 
+-		ptr = eainfo->name + name_len + 1;
+ 		buf_free_len -= (offsetof(struct smb2_ea_info, name) +
+ 				name_len + 1);
+-		/* bailout if xattr can't fit in buf_free_len */
+-		value_len = ksmbd_vfs_getxattr(idmap, path->dentry,
+-					       name, &buf);
++		value_len = ksmbd_vfs_xattr_len(idmap, path->dentry, name);
++		if (value_len > 0) {
++			if (value_len > buf_free_len)
++				break;
++			ptr = eainfo->name + name_len + 1;
++			value_len = vfs_getxattr(idmap, path->dentry, name,
++						 ptr, value_len);
++		}
+ 		if (value_len <= 0) {
+ 			rc = -ENOENT;
+ 			rsp->hdr.Status = STATUS_INVALID_HANDLE;
+@@ -7572,14 +7577,6 @@ static int smb2_get_ea(struct ksmbd_work *work, struct ksmbd_file *fp,
+ 		}
+ 
+ 		buf_free_len -= value_len;
+-		if (buf_free_len < 0) {
+-			kfree(buf);
+-			break;
+-		}
+-
+-		memcpy(ptr, buf, value_len);
+-		kfree(buf);
+-
+ 		ptr += value_len;
+ 		eainfo->Flags = 0;
+ 		eainfo->EaNameLength = name_len;
+-- 
+2.54.0
+

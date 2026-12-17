@@ -1,0 +1,56 @@
+From 48ef9a0abed197a4d260a54c5e265319dc8ee34a Mon Sep 17 00:00:00 2001
+From: ChenXiaoSong <chenxiaosong@kylinos.cn>
+Date: Thu, 17 Dec 2026 01:13:09 +0800
+Subject: [PATCH 08/12] ksmbd: size the zero buffer to the FSCTL_SET_ZERO_DATA
+ range
+
+The non-sparse path allocates a 64 KiB zero buffer even when only a
+few bytes are left before EOF. Cap the allocation by the length of
+the range after clipping it to EOF. Reuse that buffer for all writes
+and keep the 64 KiB limit on individual writes.
+
+A 4 KiB range now needs 4 KiB instead of 64 KiB. Check zero ranges
+below, at and above 64 KiB and across EOF. Verify that the file size
+and the bytes outside the range are unchanged.
+
+OpenAI Codex (GPT-6) helped identify this optimization, write the
+patch and prepare the tests.
+---
+ fs/smb/server/vfs.c | 7 +++++--
+ 1 file changed, 5 insertions(+), 2 deletions(-)
+
+diff --git a/fs/smb/server/vfs.c b/fs/smb/server/vfs.c
+index 8916936d6fd9..4c089365b57e 100644
+--- a/fs/smb/server/vfs.c
++++ b/fs/smb/server/vfs.c
+@@ -1097,6 +1097,8 @@ int ksmbd_vfs_zero_data(struct ksmbd_work *work, struct ksmbd_file *fp,
+ 				    FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE,
+ 				    off, len);
+ 	} else {
++		size_t buf_size;
++
+ 		size = i_size_read(file_inode(fp->filp));
+ 		if (off >= size) {
+ 			err = 0;
+@@ -1104,7 +1106,8 @@ int ksmbd_vfs_zero_data(struct ksmbd_work *work, struct ksmbd_file *fp,
+ 		}
+ 
+ 		len = min(len, size - off);
+-		zero_buf = kvzalloc(SZ_64K, GFP_KERNEL);
++		buf_size = min_t(loff_t, len, SZ_64K);
++		zero_buf = kvzalloc(buf_size, GFP_KERNEL);
+ 		if (!zero_buf) {
+ 			err = -ENOMEM;
+ 			goto out;
+@@ -1112,7 +1115,7 @@ int ksmbd_vfs_zero_data(struct ksmbd_work *work, struct ksmbd_file *fp,
+ 
+ 		while (len) {
+ 			ssize_t written;
+-			size_t count = min_t(loff_t, len, SZ_64K);
++			size_t count = min_t(loff_t, len, buf_size);
+ 
+ 			written = kernel_write(fp->filp, zero_buf, count, &pos);
+ 			if (written < 0) {
+-- 
+2.54.0
+
