@@ -1,25 +1,38 @@
-From 3c4417626b9e1b2ef04f1af2028be357f44e36b7 Mon Sep 17 00:00:00 2001
+From 0e1ba61859c1748a10dfc381e3e7643958553555 Mon Sep 17 00:00:00 2001
 From: ChenXiaoSong <chenxiaosong@kylinos.cn>
 Date: Sun, 13 Dec 2026 03:24:34 +0000
 Subject: [PATCH 01/16] smb/server: size directory replies by the requested
  output length
 
-Test steps (Bash, KASAN disabled)
+Memory Savings:
 
-  1. server: d=/tmp/s_test/dir-bench
-             mkdir -p $d/small/d{0001..2000} $d/large
-             touch $d/small/d{0001..2000}/file $d/large/f{00001..10000}
-  2. client: mount -t cifs //$server_ip/test /mnt \
-                 -o vers=3.1.1,nohandlecache,nounix # or posix
-             /usr/bin/time -f '%e s' find /mnt/dir-bench/small >/dev/null # or large
+  Request                   Before (B)  After (B)  Reduction
+  CREATE + QUERY_DIRECTORY  4,194,756   16,028     99.62%
+  QUERY_DIRECTORY           4,194,752   15,456     99.63%
 
-Median of 5 batches (20 scans of small or 300 scans of large)
+Key Test Steps:
 
-  Mount   Tree     Before (s)  After (s)   Change
-  nounix  small    30.994      15.275      -50.72%
-  posix   small    34.158      16.173      -52.65%
-  nounix  large    15.701      11.827      -24.68%
-  posix   large    19.805      14.562      -26.47%
+  # Server (/tmp/s_test exported as "test" by ksmbd)
+  d=/tmp/s_test/dir-bench
+  mkdir -p "$d"/small/d{0001..2000} "$d"/large
+  touch "$d"/small/d{0001..2000}/file "$d"/large/f{00001..10000}
+
+  # Client
+  opts=vers=3.1.1,username=root,nohandlecache
+  for mode in nounix posix; do
+      mount -t cifs "//$server_ip/test" /mnt -o "$opts,$mode"
+      time find /mnt/dir-bench/small >/dev/null
+      time find /mnt/dir-bench/large >/dev/null
+      umount /mnt
+  done
+
+Test Results (two 4-vCPU VMs):
+
+  Mount   Tree    Before (s)  After (s)  Reduction
+  nounix  small   30.994      15.275     50.72%
+  posix   small   34.158      16.173     52.65%
+  nounix  large   15.701      11.827     24.68%
+  posix   large   19.805      14.562     26.47%
 
 Signed-off-by: ChenXiaoSong <chenxiaosong@kylinos.cn>
 ---

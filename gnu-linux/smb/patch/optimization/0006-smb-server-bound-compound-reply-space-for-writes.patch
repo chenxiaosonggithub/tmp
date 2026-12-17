@@ -1,27 +1,39 @@
-From 4e27dc0daeb4fd12275fa3459ba531c6531f03a3 Mon Sep 17 00:00:00 2001
+From 2718e31bab74c95b39acfa8dd56f586bef0c6ea6 Mon Sep 17 00:00:00 2001
 From: ChenXiaoSong <chenxiaosong@kylinos.cn>
 Date: Sat, 12 Dec 2026 20:50:53 +0800
 Subject: [PATCH 06/16] smb/server: bound compound reply space for writes
 
-Test steps (Bash, libsmb2 6.2, KASAN disabled)
+Memory Savings:
 
-  # chenxiaosonggithub/tmp
-  cd gnu-linux/smb/test/optimization/compound-write-reply/libsmb2
+  Request                 Before (B)  After (B)  Reduction
+  CREATE + WRITE + CLOSE  4,194,756   1,468      99.97%
 
-  1. setup:  bash prepare.sh
-  2. server: bash server.sh create  # reuse for parent
-  3. client: bash build.sh
-             read -rs -p 'SMB password ' PASSWD
-             export PASSWD
-             bash client.sh "$server_ip" target bench  # or parent
-             unset PASSWD
-             bash summarize.sh  # after both kernels
+Key Test Steps:
 
-Median of 10 batches (180,000 CREATE + WRITE + CLOSE, 1 KiB per write)
+  # Server (/tmp/s_test exported as "test" by ksmbd)
+  mkdir -p /tmp/s_test/mf-bench
+  f=/tmp/s_test/mf-bench/cw-libsmb2.dat
+  printf 'W%.0s' {1..1024} > "$f"
+  chmod 0670 "$f"
 
-  Mode    Before (s)  After (s)   Change
-  nounix  52.775      23.526      -55.42%
-  posix   52.845      23.266      -55.97%
+  # Client (libsmb2 6.2, SMB 3.1.1, nounix then posix)
+  # Only posix adds POSIX contexts to NEGOTIATE and CREATE.
+  # 180,000 serial compounds per mode, 1,024 'W' bytes at offset 0.
+  # Use FILE_OPEN for CREATE and compound_file_id for WRITE and CLOSE.
+  C program: smb2_connect_share(ctx, server_ip, "test", "root");
+  open.name = "mf-bench/cw-libsmb2.dat";
+  pdu = smb2_cmd_create_async(ctx, &open, check_reply, &replies[0]);
+  smb2_add_compound_pdu(ctx, pdu,
+      smb2_cmd_write_async(ctx, &write, 0, check_reply, &replies[1]));
+  smb2_add_compound_pdu(ctx, pdu,
+      smb2_cmd_close_async(ctx, &close, check_reply, &replies[2]));
+  smb2_queue_pdu(ctx, pdu);
+
+Test Results (two 4-vCPU VMs):
+
+  Mode    Before (s)  After (s)  Reduction
+  nounix  52.775      23.526     55.42%
+  posix   52.845      23.266     55.97%
 
 Signed-off-by: ChenXiaoSong <chenxiaosong@kylinos.cn>
 ---

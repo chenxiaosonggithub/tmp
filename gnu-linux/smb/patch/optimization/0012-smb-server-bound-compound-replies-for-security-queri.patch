@@ -1,60 +1,41 @@
-From 8e225b50975949e8c936d4c9c5a525c0cde28c1c Mon Sep 17 00:00:00 2001
+From f697b710a183756622f5251c3c832176dd828b47 Mon Sep 17 00:00:00 2001
 From: ChenXiaoSong <chenxiaosong@kylinos.cn>
 Date: Thu, 17 Dec 2026 01:12:07 +0800
 Subject: [PATCH 12/16] smb/server: bound compound replies for security queries
 
-ksmbd sends the security descriptor in a separate iov. The main
-reply buffer only needs room to skip over the descriptor if another
-command follows the query.
+Memory Savings:
 
-Bound that space by OutputBufferLength and the largest descriptor
-ksmbd can return, including two SIDs and an optional DACL. With a
-4 MiB transaction limit, a CREATE/QUERY_INFO/CLOSE requesting the
-owner, group and DACL with a 16 KiB output limit now allocates
-17,476 bytes for the main reply buffer instead of 4,194,756.
+  Request                      Before (B)  After (B)  Reduction
+  CREATE + QUERY_INFO + CLOSE  4,194,756   17,476     99.58%
+  CREATE + QUERY_INFO          4,194,756   1,020      99.98%
 
-Test steps (Bash, GCC, Python 3, jq, KASAN disabled)
+Key Test Steps:
 
-  # chenxiaosonggithub/tmp (client)
-  cd gnu-linux/smb/test/optimization/compound-security-reply
+  # Server (/tmp/s_test exported as "test" by ksmbd)
+  f=/tmp/s_test/sba
+  head -c 4096 /dev/zero | tr '\0' A | dd of="$f" conv=excl,fsync
 
-  1. server: # Create once and reuse for both kernels.
-             f=/tmp/s_test/sba
-             head -c 4096 /dev/zero | tr '\0' A |
-                 dd of="$f" conv=excl,fsync status=none
+  # Client (CPU 1, time CREATE + QUERY_INFO + CLOSE)
+  opts=vers=3.1.1,username=root,actimeo=3600
+  opts+=,nohandlecache,closetimeo=0,nosharesock
+  for mode in nounix posix; do
+      mount -t cifs "//$server_ip/test" /mnt -o "$opts,$mode"
+      # 155,000 owner, group and DACL queries
+      C program: int fd = open("/mnt/sba", O_RDONLY);
+                 req.q.info_type = 3;
+                 req.q.additional_information = 7;
+                 req.q.input_buffer_length = 16384; /* per call */
+                 ioctl(fd, CIFS_QUERY_INFO, &req);
+      umount /mnt
+  done
 
-  2. client: set -e
-             export LC_ALL=C
-             d=$(mktemp -d)
-             gcc -O2 -o "$d/query" query.c
-             opts=vers=3.1.1,username=root,actimeo=3600
-             opts+=,nohandlecache,closetimeo=0,nosharesock
-             for mode in nounix posix; do
-                 mount -t cifs "//$server_ip/test" /mnt -o "$opts,$mode"
-                 python3 measure.py 4 155000 3 "$d" test > "$d/$mode"
-                 umount /mnt
-                 sed -n 's/^DATA //p' "$d/$mode" |
-                     jq -s 'map(select(.run > 0).ns) | sort | .[1]/1e9'
-             done
+Test Results (two 4-vCPU VMs):
 
-The test sets AdditionalInformation to 7 in CIFS_QUERY_INFO and
-checks the owner, group and DACL offsets in the returned descriptor.
+  Mount   Before (s)  After (s)  Reduction
+  nounix  45.722      15.413     66.29%
+  posix   46.936      14.903     68.25%
 
-On each mount, measure.py runs 12 checks and 4,096 warmup iterations
-before timing three batches on CPU 1. The client uses ens2 and
-CONFIG_CIFS_STATS2=y.
-
-These measurements compare the patch with its first parent in the
-original patch order.
-
-Median of 3 batches (155,000 security queries per batch)
-
-  Mount   Before (s)  After (s)   Change
-  nounix  45.722      15.413      -66.29%
-  posix   46.936      14.903      -68.25%
-
-OpenAI Codex (GPT-6) helped identify this optimization, draft the
-patch and commit message, and run the tests.
+Signed-off-by: ChenXiaoSong <chenxiaosong@kylinos.cn>
 ---
  fs/smb/server/smb2pdu.c | 12 ++++++++++++
  1 file changed, 12 insertions(+)

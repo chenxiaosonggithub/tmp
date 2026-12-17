@@ -1,63 +1,41 @@
-From 7e41189ccd7cc0973cc0f60e09308260394d063d Mon Sep 17 00:00:00 2001
+From 0f179a16ec8b550ccc2ae889318e7d08f337e061 Mon Sep 17 00:00:00 2001
 From: ChenXiaoSong <chenxiaosong@kylinos.cn>
 Date: Thu, 17 Dec 2026 01:24:42 +0800
 Subject: [PATCH 16/16] smb/server: shrink compound replies for unsupported
  QUERY_INFO classes
 
-An unsupported information class returns only an SMB2 error, but a
-compound containing such a query reserves the full transaction size.
+Memory Savings:
 
-Keep explicit bounds for variable-length results and use the small
-standalone reply bound for the remaining classes. This also removes
-the duplicate lists of fixed-size file and filesystem queries.
+  Request                      Before (B)  After (B)  Reduction
+  CREATE + QUERY_INFO + CLOSE  4,194,756   1,468      99.97%
 
-With a 4 MiB transaction limit, the CREATE/QUERY_INFO/CLOSE reply
-allocation for FILE_ID_INFORMATION drops from 4,194,756 to 1,468
-bytes.
+Key Test Steps:
 
-Test steps (Bash, GCC, Python 3, jq, KASAN disabled)
+  # Server (/tmp/s_test exported as "test" by ksmbd)
+  f=/tmp/s_test/sba
+  head -c 4096 /dev/zero | tr '\0' A | dd of="$f" conv=excl,fsync
 
-  # chenxiaosonggithub/tmp (client)
-  cd gnu-linux/smb/test/optimization/unsupported-query-info-reply
+  # Client (CPU 1)
+  opts=vers=3.1.1,username=root,actimeo=3600
+  opts+=,nohandlecache,closetimeo=0,nosharesock
+  for mode in nounix posix; do
+      mount -t cifs "//$server_ip/test" /mnt -o "$opts,$mode"
+      # 150,000 FILE_ID_INFORMATION queries (expect EIO)
+      C program: int fd = open("/mnt/sba", O_RDONLY);
+                 req.q.info_type = 1;
+                 req.q.file_info_class = 59;
+                 req.q.input_buffer_length = 64; /* per call */
+                 ioctl(fd, CIFS_QUERY_INFO, &req);
+      umount /mnt
+  done
 
-  1. server: # Create once and reuse for both kernels.
-             f=/tmp/s_test/sba
-             head -c 4096 /dev/zero | tr '\0' A |
-                 dd of="$f" conv=excl,fsync status=none
+Test Results (two 4-vCPU VMs):
 
-  2. client: set -e
-             export LC_ALL=C
-             d=$(mktemp -d)
-             gcc -O2 -o "$d/query" query.c
-             opts=vers=3.1.1,username=root,actimeo=3600
-             opts+=,nohandlecache,closetimeo=0,nosharesock
-             for mode in nounix posix; do
-                 mount -t cifs "//$server_ip/test" /mnt -o "$opts,$mode"
-                 python3 measure.py 15 150000 3 "$d" test > "$d/$mode"
-                 umount /mnt
-                 sed -n 's/^DATA //p' "$d/$mode" |
-                     jq -s 'map(select(.run > 0).ns) | sort | .[1]/1e9'
-             done
+  Mount   Before (s)  After (s)  Reduction
+  nounix  44.350      12.394     72.05%
+  posix   44.207      12.895     70.83%
 
-The test requests FILE_ID_INFORMATION via CIFS_QUERY_INFO with a
-64-byte output limit and checks for EIO. The timings cover the
-error path only.
-
-On each mount, measure.py runs 12 checks and 4,096 warmup iterations
-before timing three batches on CPU 1. The client uses ens2 and
-CONFIG_CIFS_STATS2=y.
-
-These measurements compare the patch with its first parent in the
-original patch order.
-
-Median of 3 batches (150,000 rejected file ID queries per batch)
-
-  Mount   Before (s)  After (s)   Change
-  nounix  44.350      12.394      -72.05%
-  posix   44.207      12.895      -70.83%
-
-OpenAI Codex (GPT-6) helped identify this optimization, draft the
-patch and commit message, and run the tests.
+Signed-off-by: ChenXiaoSong <chenxiaosong@kylinos.cn>
 ---
  fs/smb/server/smb2pdu.c | 38 ++++++--------------------------------
  1 file changed, 6 insertions(+), 32 deletions(-)

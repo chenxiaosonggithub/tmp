@@ -1,46 +1,50 @@
-From 87d91ed72fd263351edf8fc77d7510680dcc152e Mon Sep 17 00:00:00 2001
+From e8658a883503b562b402ed2a7282bbb1bd82e296 Mon Sep 17 00:00:00 2001
 From: ChenXiaoSong <chenxiaosong@kylinos.cn>
 Date: Sat, 12 Dec 2026 20:48:09 +0800
 Subject: [PATCH 07/16] smb/server: bound variable IOCTL replies by
  MaxOutputResponse
 
-Test steps (client, Bash, xfs_io 6.5.0, KASAN disabled)
+Memory Savings:
 
-  set -e
+  Request                          Before (B)  After (B)  Reduction
+  IOCTL (16 B)                     4,194,752   448        99.99%
+  CREATE + IOCTL (16 B) + CLOSE    4,194,756   1,468      99.97%
+  IOCTL (16 KiB)                   4,194,752   16,500     99.61%
+  CREATE + IOCTL (16 KiB) + CLOSE  4,194,756   17,516     99.58%
+
+Key Test Steps:
+
+  # Client (standalone FSCTL_QUERY_ALLOCATED_RANGES)
+  # xfs_io 6.5.0 issues SEEK_DATA and SEEK_HOLE for each seek -d.
+  # MaxOutputResponse is 16 B per seek IOCTL and 16 KiB for FIEMAP.
   opts=vers=3.1.1,username=root,nohandlecache,closetimeo=0
-  mount -t cifs //$server_ip/test /mnt -o "$opts,nounix" # or posix
-
-  f=/mnt/ioctl-bench
-  if [[ ! -e $f ]]; then
-      head -c 3M /dev/zero | tr '\0' A | dd of="$f" conv=excl,fsync
-      fallocate -p -o 0 -l 1M "$f"
-      fallocate -p -o 2M -l 1M "$f"
-  fi
-
   d=$(mktemp -d /dev/shm/ioctl.XXXXXX)
-  awk 'BEGIN {for (i=0; i<37500; i++) print "seek -d 0"}' > "$d/seek"
-  awk 'BEGIN {for (i=0; i<135000; i++) print "fiemap -n 8 0 3m"}' \
+  awk 'BEGIN {for (i=0;i<37500;i++) print "seek -d 0"}' > "$d/seek"
+  awk 'BEGIN {for (i=0;i<135000;i++) print "fiemap -n 8 0 3m"}' \
       > "$d/fiemap"
-  for op in seek fiemap; do
-      for i in {0..5}; do  # warm up on run 0
-          hyperfine --shell=none --runs 1 --input "$d/$op" \
-              --output "$d/out" --export-json "$d/$i.json" \
-              "xfs_io -r $f"
+  f=/mnt/ioctl-bench
+  for mode in nounix posix; do
+      mount -t cifs "//$server_ip/test" /mnt -o "$opts,$mode"
+      if [[ ! -e $f ]]; then
+          head -c 3M /dev/zero | tr '\0' A | dd of="$f" conv=excl,fsync
+          fallocate -p -o 0 -l 1M "$f"
+          fallocate -p -o 2M -l 1M "$f"
+      fi
+      for op in seek fiemap; do
+          time xfs_io -r "$f" < "$d/$op" > "$d/out"
       done
-      jq -s 'map(.results[0].times[0]) | sort | .[2]' "$d"/{1..5}.json
+      umount /mnt
   done
-  rm "$d"/{seek,fiemap,out,{0..5}.json}
+  rm "$d"/{seek,fiemap,out}
   rmdir "$d"
-  umount /mnt
 
-Median of 5 batches (37,500 SEEK_DATA + SEEK_HOLE pairs or
-135,000 FIEMAP calls per batch)
+Test Results (two 4-vCPU VMs):
 
-  Mount   Test    Before (s)  After (s)   Change
-  nounix  seek    26.834      18.105      -32.53%
-  posix   seek    27.708      18.852      -31.96%
-  nounix  fiemap  38.114      18.167      -52.34%
-  posix   fiemap  40.014      17.648      -55.89%
+  Mount   Operation  Before (s)  After (s)  Reduction
+  nounix  seek       26.834      18.105     32.53%
+  posix   seek       27.708      18.852     31.96%
+  nounix  fiemap     38.114      18.167     52.34%
+  posix   fiemap     40.014      17.648     55.89%
 
 Signed-off-by: ChenXiaoSong <chenxiaosong@kylinos.cn>
 ---

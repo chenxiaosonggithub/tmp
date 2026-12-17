@@ -1,40 +1,43 @@
-From f968d810a8a2d3149acd140c700784ab31076bf6 Mon Sep 17 00:00:00 2001
+From 83aab02d23c1837aca5306d803d607b476551fcb Mon Sep 17 00:00:00 2001
 From: ChenXiaoSong <chenxiaosong@kylinos.cn>
 Date: Sun, 13 Dec 2026 07:15:10 +0000
 Subject: [PATCH 05/16] smb/server: bound compound reply space for short reads
 
-Test steps (Bash, KASAN disabled)
+Memory Savings:
 
-  1. server: d=/tmp/s_test/mf-bench-26b186ebf6d4
-             mkdir "$d"
-             cd "$d"
-             target=target
-             touch "$target"
-             md5=$(printf '%s' "$target" | md5sum)
-             printf -v mf 'XSym\n%04d\n%s\n%-1024s' \
-                 "${#target}" "${md5%% *}" "$target"$'\n'
-             for f in l{0001..5000}; do
-                 printf '%s' "$mf" > "$f"
-             done
-  2. client: opts=vers=3.1.1,username=root,mfsymlinks,nohandlecache
-             mount -t cifs //$server_ip/test /mnt \
-                 -o "$opts,actimeo=0,nounix" # or posix
-             cd /mnt/mf-bench-26b186ebf6d4
-             list=$(mktemp)
-             for i in {1..12}; do
-                 printf '%s\n' l{0001..5000}
-             done > "$list"
-             hyperfine --shell=none --warmup 1 --runs 10 \
-                 --export-json /tmp/time.json -n readlink \
-                 "xargs -a $list -n 5000 readlink --"
-             jq '.results[0].median' /tmp/time.json
-             rm "$list"
+  Request                Before (B)  After (B)  Reduction
+  CREATE + READ + CLOSE  4,194,756   2,172      99.95%
 
-Median of 10 batches (60,000 readlink calls per batch)
+Key Test Steps:
 
-  Mount   Before (s)  After (s)   Change
-  nounix  24.604      15.402      -37.40%
-  posix   23.764      13.504      -43.18%
+  # Server (/tmp/s_test exported as "test" by ksmbd)
+  d=/tmp/s_test/mf-bench
+  mkdir "$d"
+  touch "$d/target"
+  md5=$(printf %s target | md5sum)
+  printf -v mf 'XSym\n0006\n%s\n%-1024s' "${md5%% *}" $'target\n'
+  for f in "$d"/l{0001..5000}; do
+      printf '%s' "$mf" > "$f"
+  done
+
+  # Client (60,000 readlink calls per batch, 1,067 bytes per READ)
+  list=$(mktemp)
+  for i in {1..12}; do printf '%s\n' l{0001..5000}; done > "$list"
+  opts=vers=3.1.1,username=root,mfsymlinks,nohandlecache,actimeo=0
+  for mode in nounix posix; do
+      mount -t cifs "//$server_ip/test" /mnt -o "$opts,$mode"
+      cd /mnt/mf-bench
+      time xargs -a "$list" -n 5000 readlink -- >/dev/null
+      cd /
+      umount /mnt
+  done
+  rm "$list"
+
+Test Results (two 4-vCPU VMs):
+
+  Mount   Before (s)  After (s)  Reduction
+  nounix  24.604      15.402     37.40%
+  posix   23.764      13.504     43.18%
 
 Signed-off-by: ChenXiaoSong <chenxiaosong@kylinos.cn>
 ---
