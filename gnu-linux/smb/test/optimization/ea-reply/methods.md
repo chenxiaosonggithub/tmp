@@ -1,6 +1,6 @@
 # 复测 ksmbd 扩展属性查询耗时
 
-用两台 Fedora x86_64 虚拟机。qemu99 是 CIFS 客户端，qemu98 是 ksmbd 服务端。第 1 节的命令会在测试目录旁新建工作目录并复制脚本。确保构建机和两台虚拟机都能访问该目录，且目录位于被测 SMB 共享之外。两台虚拟机以 root 在该目录中执行命令。
+用两台 Fedora x86_64 虚拟机。smb client 使用 Linux CIFS，smb server 运行 ksmbd。第 1 节的命令会在测试目录旁新建工作目录并复制脚本。确保构建机和两台虚拟机都能访问该目录，且目录位于被测 SMB 共享之外。两台虚拟机以 root 在该目录中执行命令。
 
 依赖 Bash、attr、cifs-utils、util-linux、coreutils、awk、jq 和 hyperfine。汇总用 Python 3。计时外核验用 tracefs、函数跟踪、kmem 和系统调用事件。两版使用相同的虚拟机启动参数、网络、内核配置、客户端工具、服务配置与数据。目标版先测，父提交后测。
 
@@ -51,11 +51,11 @@ rc=$?
 } | tee "$out/$v-build.log"
 ```
 
-每次编译通过后重新启动两台虚拟机。分别在 `/home/chenxiaosong/qemu-kernel/vm/99.fedora/` 和 `98.fedora/` 下运行 `bash start.sh`。用构建时提取的 vmlinux .notes 摘要核对两台机器的 `/sys/kernel/notes`。确认登录的系统、`uname -r`、启动 ID 和地址，检查运行时模块 Build ID 与本次构建一致。两版内核版本字符串相同，单看 `uname -r` 无法区分。
+每次编译通过后重新启动两台虚拟机。分别进入 smb client 和 smb server 的虚拟机启动目录，运行 `bash start.sh`。用构建时提取的 vmlinux .notes 摘要核对两台机器的 `/sys/kernel/notes`。确认登录的系统、`uname -r`、启动 ID 和地址，检查运行时模块 Build ID 与本次构建一致。两版内核版本字符串相同，单看 `uname -r` 无法区分。
 
 ## 2. 固定服务端和数据
 
-两台虚拟机都设 `v=target` 和 `set -o pipefail`。父提交改成 `v=parent`。在 qemu98 上确认 ksmbd 未运行、`[test]` 指向 `/tmp/s_test`，用 `lsblk -f` 核实已有测试盘。挂载同一个 ext4 卷，不重新格式化。保持 `/usr/local/etc/ksmbd/ksmbd.conf` 不变。
+两台虚拟机都设 `v=target` 和 `set -o pipefail`。父提交改成 `v=parent`。在 smb server 上确认 ksmbd 未运行、`[test]` 指向 `/tmp/s_test`，用 `lsblk -f` 核实已有测试盘。挂载同一个 ext4 卷，不重新格式化。保持 `/usr/local/etc/ksmbd/ksmbd.conf` 不变。
 
 ```bash
 uuid=159fd87e-6ac3-4d44-b803-3345f43a6f15
@@ -78,7 +78,7 @@ grep -E '^clients:[[:space:]]+0$' "results/$v.before"
 
 ## 3. 客户端计时
 
-qemu99 上检查 `/mnt` 空闲且无其他 CIFS 工作负载。使用 qemu98 的实际 IP。密码通过环境变量传给 mount.cifs。
+smb client 上检查 `/mnt` 空闲且无其他 CIFS 工作负载。使用 smb server 的实际 IP。密码通过环境变量传给 mount.cifs。
 
 ```bash
 server=192.168.53.107
@@ -111,17 +111,17 @@ rmdir "$tmp"
 - `actimeo=3600` 避免两版因运行时长不同而触发不同次数的普通属性重验。每轮前后读 `/proc/fs/cifs/Stats`，取增量核验实际请求量。`plain` 输出必须为空，`attr` 每轮须返回 28,000 组正确的路径和属性值。任何错误、重连或耗时不超过 10 秒均中止。若环境更快，须同步增加两版对应的扫描次数与脚本中的预期计数，整组重测。
 - 预检用短扫描确定工作量。正式轮两版都以固定次数运行，不能按时间停止工作负载。不同目录树的遍历量和输出量不同，只在挂载方式与目录树均相同的两版之间计算差值。
 
-计时完成后在 qemu98 运行 `cat /proc/fs/ksmbd/server > "results/$v.after"`。此快照覆盖预热、正式轮、挂载与卸载。确认 qemu99 的日志结尾为 `complete bench` 且已卸载，再进入下步。
+计时完成后在 smb server 运行 `cat /proc/fs/ksmbd/server > "results/$v.after"`。此快照覆盖预热、正式轮、挂载与卸载。确认 smb client 的日志结尾为 `complete bench` 且已卸载，再进入下步。
 
 ## 4. 计时外跟踪与对照
 
-先在 qemu99 执行下列命令。脚本会重新挂载两种模式，并在每次挂载后等待输入。
+先在 smb client 执行下列命令。脚本会重新挂载两种模式，并在每次挂载后等待输入。
 
 ```bash
 bash client.sh "$server" trace 2>&1 | tee "results/$v-trace-client.log"
 ```
 
-看到 `READY nounix` 时，在 qemu98 执行下列命令。看到 `TRACING` 后在 qemu99 按回车，等到 `DONE nounix` 后在 qemu98 按回车。服务端退出跟踪后在 qemu99 再按回车。看到 `READY posix` 时将 `mode` 改为 `posix`，重复操作。
+看到 `READY nounix` 时，在 smb server 执行下列命令。看到 `TRACING` 后在 smb client 按回车，等到 `DONE nounix` 后在 smb server 按回车。服务端退出跟踪后在 smb client 再按回车。看到 `READY posix` 时将 `mode` 改为 `posix`，重复操作。
 
 ```bash
 mode=nounix
@@ -133,19 +133,19 @@ bash trace-server.sh 2>&1 | tee "results/$v-$mode-trace.log"
 另做一次只挂载、卸载的对照，核实 ksmbd 状态计数。按下列顺序在对应虚拟机执行。
 
 ```bash
-# qemu98
+# smb server
 cat /proc/fs/ksmbd/server > "results/$v-ctrl.before"
-# qemu99
+# smb client
 bash client.sh "$server" control > "results/$v-control.log" 2>&1
 unset PASSWD
 mountpoint /mnt
-# qemu98
+# smb server
 cat /proc/fs/ksmbd/server > "results/$v-ctrl.after"
 ```
 
 ## 5. 更换内核、清理及复算
 
-在 qemu98 确认客户端已断开。目标版保留测试树和 `name`，父提交完成全部测试后才删除本次创建的数据。两版均停止服务并卸载测试卷。
+在 smb server 确认客户端已断开。目标版保留测试树和 `name`，父提交完成全部测试后才删除本次创建的数据。两版均停止服务并卸载测试卷。
 
 ```bash
 if [[ $v == parent ]]; then

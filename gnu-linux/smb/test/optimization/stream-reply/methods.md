@@ -2,7 +2,7 @@
 
 **Subject** `smb/server: limit stream information replies to the requested length`
 
-2026-12-15 在两台 Fedora 40 x86_64 QEMU/KVM 虚拟机之间测试。客户端 qemu99 为 `192.168.53.108`，服务端 qemu98 为 `192.168.53.107`。使用 ksmbd 的 `test` 共享和同一块 ext4 测试盘。两版均运行 `7.4.0-rc6+`。
+在两台 Fedora 40 x86_64 QEMU/KVM 虚拟机之间测试。smb client 的地址为 `192.168.53.108`，smb server 的地址为 `192.168.53.107`。使用 ksmbd 的 `test` 共享和同一块 ext4 测试盘。两版均运行 `7.4.0-rc6+`。
 
 - 先测目标提交，再测父提交。两次均通过 `bash ../x86_64-build.sh all` 编译并重启两台虚拟机。两个版本的 `.config`、`bzImage` 和 `cifs.ko` 的 SHA-256 一致。服务端实际加载的 `ksmbd.ko` Build ID 分别为 `c68fd475142525ee6539de91d0a5fe9f2792d760` 和 `bad160198235e8bea81d9edfb823e5d23453dc2f`。
 - 分别使用 `vers=3.1.1,nounix,nohandlecache`、`vers=3.1.1,posix,nohandlecache`，以 `findmnt` 返回的完整选项核实实际模式。每种模式依次测试 `plain` 和 `named`。两者均为空文件，前者只有默认流，后者另有 `:one:$DATA` 和 `:two:$DATA`，内容分别为 `abc`、`def`。

@@ -2,7 +2,7 @@
 
 **Subject** `smb/server: bound compound reply space for short reads` · [补丁索引](../README.md)
 
-2026 年 12 月 15 日，使用两台 Fedora 40 x86_64 QEMU 虚拟机和 ksmbd 的 SMB 3.1.1 共享。先测目标提交，再测父提交。下表只包含本次 40 个新样本。
+使用两台 Fedora 40 x86_64 QEMU 虚拟机和 ksmbd 的 SMB 3.1.1 共享。先测目标提交，再测父提交。下表只包含本次 40 个新样本。
 
 ## 正式结果
 
@@ -41,15 +41,15 @@
 
 ## 核验
 
-- 两版均通过内核及模块编译和安装检查，KASAN 关闭。两个版本的 .config、bzImage、cifs.ko 和 ksmbd 配置的 SHA-256 相同。两台虚拟机每版均重新启动，均为 `7.4.0-rc6+`，实际加载的 ksmbd Build ID 各自匹配对应构建。
+- 两版均通过内核及模块编译和安装检查。两个版本的 .config、bzImage、cifs.ko 和 ksmbd 配置的 SHA-256 相同。两台虚拟机每版均重新启动，均为 `7.4.0-rc6+`，实际加载的 ksmbd Build ID 各自匹配对应构建。
 - 使用 `//192.168.53.107/test`，按顺序测量 `nounix` 和 `posix`。其余选项为 `vers=3.1.1,username=root,mfsymlinks,nohandlecache,actimeo=0`，以 findmnt 输出逐项核验。客户端在两种挂载下均逐一校验 5000 个链接解析为 `target`，抽样捕获 1067 字节的复合读取。
 - 重启后服务端设备枚举顺序变化。原卷由 /dev/sda 变成 /dev/sdb，两个版本的测试卷 UUID 都为 `159fd87e-6ac3-4d44-b803-3345f43a6f15`，文件内容经 SHA-256 复核一致。见[父提交设备映射](parent-disk-map.log)和[实际挂载卷](parent-volume.log)。
 - 每组含预热新增 660000 次 SMB READ，四组均无失败。计时包含一次 xargs 和 12 个 readlink 进程的开销。试跑、预热和跟踪均未计入正式样本。
 
 | 核验项 | 目标版 | 父提交 |
 | --- | --- | --- |
-| qemu99 boot_id | `87dca9e9-1bcd-4864-87c5-ca502682171e` | `3928f35d-d854-404f-be40-9ffb88c14a25` |
-| qemu98 boot_id | `7eca13f6-aff5-47d6-b4f9-770e4bad803a` | `a6667d22-0220-43ee-9cdf-8f257360f5a1` |
+| smb client boot_id | `87dca9e9-1bcd-4864-87c5-ca502682171e` | `3928f35d-d854-404f-be40-9ffb88c14a25` |
+| smb server boot_id | `7eca13f6-aff5-47d6-b4f9-770e4bad803a` | `a6667d22-0220-43ee-9cdf-8f257360f5a1` |
 | ksmbd Build ID | `310bebc8faafaab565ca39291f9f7a69a8dbea41` | `c68fd475142525ee6539de91d0a5fe9f2792d760` |
 
 ## 计时外验证和测试范围

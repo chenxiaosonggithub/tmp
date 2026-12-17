@@ -8,7 +8,7 @@
 
 ## 每轮节省多少时间
 
-2026 年 12 月 16 日先测目标提交，再测父提交。每组分别取 5 轮正式计时的中位数。40 轮正式计时为 13.047～38.953 秒，8 轮预热最短 13.374 秒。所有轮次均超过 10 秒。
+先测目标提交，再测父提交。每组分别取 5 轮正式计时的中位数。40 轮正式计时为 13.047～38.953 秒，8 轮预热最短 13.374 秒。所有轮次均超过 10 秒。
 
 | SMB 3.1.1 挂载 | 用户扩展属性 | 父提交中位数 | 目标版中位数 | 每轮节省 | 耗时降幅 |
 | --- | --- | ---: | ---: | ---: | ---: |
@@ -21,7 +21,7 @@
 
 ## 怎样复测
 
-用 Linux CIFS 客户端 qemu99（192.168.53.108）挂载 qemu98（192.168.53.107）的 ksmbd 共享。两版均以 SMB 3.1.1 先挂载 `nounix`，再挂载 `posix`。共用 `username=root,actimeo=3600,nohandlecache,closetimeo=0`。先在服务端创建独立目录和两棵测试树，重启后按同一 inode 清单复用。
+smb client（192.168.53.108）通过 Linux CIFS 挂载 smb server（192.168.53.107）的 ksmbd 共享。两版均以 SMB 3.1.1 先挂载 `nounix`，再挂载 `posix`。共用 `username=root,actimeo=3600,nohandlecache,closetimeo=0`。先在服务端创建独立目录和两棵测试树，重启后按同一 inode 清单复用。
 
 | 目录树 | 单遍扫描 | 同一个 getfattr 进程的路径参数 | 每轮输出 |
 | --- | --- | --- | --- |
@@ -31,10 +31,10 @@
 每个版本、挂载和目录树组合，先完整预热 1 轮，再正式计时 5 轮。每轮以 hyperfine 计时 `getfattr -R -d`，输出写到客户端 tmpfs。每轮结束后核验退出码、完整输出及 CIFS 请求计数。以下命令假定已经按[复测步骤](methods.md)启动服务、准备数据并进入两台机共享的工作目录。
 
 ```bash
-# qemu98 在两版正式测试前都校验同一份数据
+# smb server 在两版正式测试前都校验同一份数据
 bash server.sh reuse
 
-# qemu99 在两个版本上运行同一命令，父提交改为 v=parent
+# smb client 在两个版本上运行同一命令，父提交改为 v=parent
 v=target
 read -rs -p 'SMB password ' PASSWD
 echo
@@ -69,7 +69,7 @@ unset PASSWD
 
 ## 怎样核验单一变量
 
-- `git diff` 只有 `fs/smb/server/smb2pdu.c` 改变。两次编译均通过，KASAN 关闭。两台虚拟机每版均重启，`uname -r` 为 `7.4.0-rc6+`。两版的 `.config`、`bzImage`、`cifs.ko` 及运行中的内核 notes 摘要相同。两版的 `ksmbd.ko` 不同，加载的模块 Build ID 与各自构建产物匹配。见[目标版构建](results/target-build.log)和[父提交构建](results/parent-build.log)。
+- `git diff` 只有 `fs/smb/server/smb2pdu.c` 改变。两次编译均通过。两台虚拟机每版均重启，`uname -r` 为 `7.4.0-rc6+`。两版的 `.config`、`bzImage`、`cifs.ko` 及运行中的内核 notes 摘要相同。两版的 `ksmbd.ko` 不同，加载的模块 Build ID 与各自构建产物匹配。见[目标版构建](results/target-build.log)和[父提交构建](results/parent-build.log)。
 - 两版复用同一个 ext4 测试卷、相同的 inode、扩展属性和 ksmbd 配置。服务端校验见[目标版](results/target-verify.log)和[父提交](results/parent-verify.log)。脚本、工具版本、实际挂载选项和计数见[目标版计时](results/target-bench.log)和[父提交计时](results/parent-bench.log)。[短扫描预检](results/target-pilot.log)只用于选取工作量，正式对比前已重启两台机器。
 - 每版服务端统计窗口涵盖挂载、预热、计时和卸载，均增加 2,688,018 次 QUERY_INFO。`error/other` 各增加 1,344,004 次。无用户属性时，`smb2_get_ea()` 返回 `STATUS_NO_EAS_ON_FILE`，客户端列举属性时将 `-ENODATA` 转为空列表。每版恰有 1,344,000 次这类请求，另 4 次与仅挂载和卸载的对照一致。每个跟踪窗口中 4 个无属性文件对应 4 次 `error/other`。每版 840 次 `warning` 与 840 次目录扫描结束的 `STATUS_NO_MORE_FILES` 数量相符。
 - 两版固定顺序，各启动一次进行正式测试。宿主机负载和虚拟机调度仍可能影响绝对耗时。时钟源均为 `kvm-clock`。[目标版服务端](results/target-server-dmesg.log)在计时期间、[目标版客户端](results/target-client-dmesg.log)在计时后的跟踪挂载期间各出现一次时钟看门狗读取超时，所有样本均保留。QEMU 关机时报告 `qemu-ifdown` 返回 256，启动后两版地址、挂载和请求核验均通过。

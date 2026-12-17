@@ -10,7 +10,7 @@
 
 ## 历史结果
 
-SET_INFO 总耗时在 POSIX 下减少 3.30%，非 POSIX 下减少 4.38%。两种挂载都出现了目标版更慢的轮次。以下记录来自 2026 年 12 月 17 日的原始测量，本次整理没有重新计时。每轮 180,000 次操作，耗时单位为秒，节省时间为父提交减去目标版，负值表示耗时增加。
+SET_INFO 总耗时在 POSIX 下减少 3.30%，非 POSIX 下减少 4.38%。两种挂载都出现了目标版更慢的轮次。以下沿用原始测量结果，未重新计时。每轮 180,000 次操作，耗时单位为秒，节省时间为父提交减去目标版，负值表示耗时增加。
 
 [汇总](results/history/summary.tsv) · [每对差值](results/history/pairs.tsv) · [全部 36 轮含预热](results/history/samples.tsv) · [执行顺序](results/history/order-set.log) · [复算记录](results/history/verification.log)
 

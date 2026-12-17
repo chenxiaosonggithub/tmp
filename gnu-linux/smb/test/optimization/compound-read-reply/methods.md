@@ -10,10 +10,10 @@ target=$(git log -1 --format=%H --fixed-strings --grep="$subject" HEAD) &&
 test -n "$target" && test "$(git show -s --format=%s "$target")" = "$subject"
 ```
 
-- 使用两台 Fedora 40 x86_64 QEMU 虚拟机。qemu99 是 CIFS 客户端（192.168.53.108），qemu98 是 ksmbd 服务端（192.168.53.107）。将 Bash 脚本放入两台虚拟机可访问的空结果目录，与 SMB 共享分开。客户端使用 cifs-utils、coreutils、findutils、hyperfine 1.19 和 jq。
+- 使用两台 Fedora 40 x86_64 QEMU 虚拟机。smb client（192.168.53.108）使用 Linux CIFS，smb server（192.168.53.107）运行 ksmbd。将 Bash 脚本放入两台虚拟机可访问的空结果目录，与 SMB 共享分开。客户端使用 cifs-utils、coreutils、findutils、hyperfine 1.19 和 jq。
 - 先测目标提交，再测父提交。在干净的源码树上执行 `git checkout --detach "$target"`，完成目标提交的测试后再用 `git checkout --detach "$target^1"` 切换到父提交。每次切换后执行 `bash ../x86_64-build.sh all`。确认配置、bzImage、模块编译和安装完成后，重启两台虚拟机。记录 boot_id，并用 /sys/kernel/notes 和 /sys/module 下的 Build ID 与构建结果核对。
 - 在服务端将已有的 ext4 测试卷挂到 `/tmp/s_test`。首次执行 `bash server.sh create`，创建 5000 个 1067 字节的 MF 文件和空文件 `target`，核对每个文件的 SHA-256 后启动 ksmbd。使用 `server.sh` 指定的测试目录。切换内核时保留数据，确认无客户端再停止服务并卸载 ext4。第二次启动后挂载同一块卷，执行 `bash server.sh reuse` 校验原文件并启动服务。
-- 两轮均关闭 KASAN，使用原有 ksmbd 配置。测试后客户端卸载共享，服务端确认无连接后执行 `bash server.sh cleanup`，再卸载测试卷。只移除这次创建的目标文件、MF 文件和空子目录。
+- 两轮均使用原有的 ksmbd 配置。测试后客户端卸载共享，服务端确认无连接后执行 `bash server.sh cleanup`，再卸载测试卷。只移除这次创建的目标文件、MF 文件和空子目录。
 
 ## 客户端计时
 
@@ -42,10 +42,10 @@ unset PASSWD
 在每版的两组正式测试结束后，在两台虚拟机的结果目录分别运行以下命令。两端使用相同的版本标记。控制台显示 WAIT 时，等另一端显示同名 DONE 后再回车，确保采样窗口与挂载、卸载互不重叠。同步逻辑在 `alloc-sync.sh` 中。
 
 ```bash
-# qemu98
+# smb server
 bash alloc-server.sh "$version" | tee "$version-alloc-server.log"
 
-# qemu99
+# smb client
 read -rs -p 'SMB password ' PASSWD
 echo
 export PASSWD

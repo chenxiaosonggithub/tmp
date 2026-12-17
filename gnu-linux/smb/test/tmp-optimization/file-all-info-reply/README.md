@@ -12,7 +12,7 @@
 
 **该补丁缩小了响应缓冲区。在同次开机、只更换 ksmbd 模块的四对测试中，POSIX 短名和长名每 20 万次查询分别节省 1.150 秒和 1.412 秒，两组均为 4 对全快。** 非 POSIX 短名 3 对变快，长名只有 2 对变快。两版分别重启时四组都更慢，所以现有数据不能支持在不同启动环境下都能获得固定比例的提速。
 
-2026 年 12 月 16 日实测。共 56 轮正式计时、16 轮全量预热，单轮 **14.581～19.460 秒**。共执行 14,400,000 次计时查询，每轮固定 200,000 次，保留全部样本。
+共 56 轮正式计时、16 轮全量预热，单轮 **14.581～19.460 秒**。共执行 14,400,000 次计时查询，每轮固定 200,000 次，保留全部样本。
 
 [完整复测步骤](methods.md) · [客户端](client.sh) · [服务端](server.sh) · [交替测试](paired.sh) · [服务端跟踪](trace-server.sh) · [逐对耗时](results/pairs.tsv) · [分配记录](results/allocations.tsv)
 
@@ -63,8 +63,8 @@
 
 两台 x86-64 Fedora QEMU 虚拟机均运行 `7.4.0-rc6+`，时钟源为 `kvm-clock`。先测目标提交，再测父提交。
 
-- [目标版构建](results/target-build.log)与[父提交构建](results/parent-build.log)只差 `fs/smb/server/smb2pdu.c`。两版 KASAN 均关闭。`.config`、`bzImage`、内核 notes 和 `cifs.ko` 摘要一致。服务端 `ksmbd.ko` 不同，实际加载的 Build ID 与各自构建相符。
-- qemu99（192.168.53.108）挂载 qemu98（192.168.53.107）的 ksmbd 共享 `//192.168.53.107/test`。SMB 3.1.1 使用 `username=root,vers=3.1.1,actimeo=3600,nohandlecache,closetimeo=0` 加 `nounix` 或 `posix`，只在相同挂载与长度下比较。客户端和服务端分别在宿主机 CPU 16–19 和 20–23 上运行，计时程序固定到客户端 vCPU 1。
+- [目标版构建](results/target-build.log)与[父提交构建](results/parent-build.log)只差 `fs/smb/server/smb2pdu.c`。`.config`、`bzImage`、内核 notes 和 `cifs.ko` 摘要一致。服务端 `ksmbd.ko` 不同，实际加载的 Build ID 与各自构建相符。
+- smb client（192.168.53.108）挂载 smb server（192.168.53.107）的 ksmbd 共享 `//192.168.53.107/test`。SMB 3.1.1 使用 `username=root,vers=3.1.1,actimeo=3600,nohandlecache,closetimeo=0` 加 `nounix` 或 `posix`，只在相同挂载与长度下比较。客户端和服务端分别在宿主机 CPU 16–19 和 20–23 上运行，计时程序固定到客户端 vCPU 1。
 - [目标版文件](results/target-verify.log)和[父提交文件](results/parent-verify.log)来自同一个 ext4 卷，文件名、inode、时间、大小和内容一致。64 和 200 字节的文件分别是 inode 16385、16388。共享配置未修改。每轮 hyperfine 测单进程串行查询的完整耗时，含客户端、网络、服务端和返回值校验。挂载、文件打开和关闭、读取计数及跟踪都在计时外。
 
 

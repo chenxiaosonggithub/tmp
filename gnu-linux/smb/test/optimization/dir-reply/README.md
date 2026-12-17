@@ -2,7 +2,7 @@
 
 **Subject** `smb/server: size directory replies by the requested output length` · [补丁索引](../README.md)
 
-2026 年 12 月 15 日，KASAN 关闭。与父提交相比，该补丁在两种挂载方式下均缩短了遍历时间。小目录组的中位耗时下降 50.72% 和 52.65%，大目录组下降 24.68% 和 26.47%。
+与父提交相比，该补丁在两种挂载方式下均缩短了遍历时间。小目录组的中位耗时下降 50.72% 和 52.65%，大目录组下降 24.68% 和 26.47%。
 
 ## 每批耗时中位数
 
@@ -41,16 +41,16 @@
 
 ## 与上次结果的关系
 
-本轮没有复现之前大目录耗时上升的现象。两次测试使用的补丁具有相同的稳定补丁 ID，但父提交不同，SMB 客户端和服务端的其他代码也有差异。两次实验的 KASAN 及关联配置、批次长度、测试顺序和文件系统准备方式均有变化。不能据此断定先前的下降由 KASAN 引起。每个版本只测了一次启动，虚拟机调度和运行时段仍可能影响幅度。
+本轮没有复现之前大目录耗时上升的现象。两次测试使用的补丁具有相同的稳定补丁 ID，但父提交不同，SMB 客户端和服务端的其他代码也有差异。两次实验的内核配置、批次长度、测试顺序和文件系统准备方式均有变化，无法将之前的耗时上升归因于某一项变化。每个版本只测了一次启动，虚拟机调度和运行时段仍可能影响幅度。
 
-本报告只统计上述 40 批。之前为选择批次大小而参考的短测数据未并入本次结果。`config-diff.txt` 记录上一次启用 KASAN 的配置与本次配置之间的差异，本次两个版本之间的内核配置一致。
+本报告只统计上述 40 批。之前为选择批次大小而参考的短测数据未并入本次结果。[`config-diff.txt`](config-diff.txt) 记录了两次实验的内核配置差异。本次测试的两个版本使用相同的内核配置。
 
 ## 方法与核对
 
 - 依次编译目标提交和父提交，分别重新启动两台 Fedora 40 x86_64 QEMU 虚拟机。每台 4 vCPU。
-- 两版都使用 `bash ../x86_64-build.sh all`，olddefconfig、bzImage、modules、modules_install 均通过，退出码为 0。两台运行的内核均为 `7.4.0-rc6+ #4 SMP PREEMPT_DYNAMIC`。构建配置与两台机器解压后的 `/proc/config.gz` 一致，均为 `# CONFIG_KASAN is not set`。改动仅涉及服务端模块，核对加载模块的 `srcversion` 以区分版本。
-- 服务端 qemu98 使用 ksmbd，地址 `192.168.53.107`，共享 `test` 指向 ext4 上的 `/tmp/s_test`。两次均从虚拟机的启动脚本中临时过滤掉 `mkfs.ext4` 两行，复用现有的测试文件系统。没有修改启动脚本和共享配置。两版使用同一批目录和文件，在每次挂载前后核对目录树中路径名、大小、inode 的排序清单。
-- 客户端 qemu99 地址为 `192.168.53.108`。两次均在开机约 60 秒时开始，先挂载 `vers=3.1.1,nounix,nohandlecache,username=root`，卸载后改用 `posix`。用 `findmnt` 检查实际选项。
+- 两版都使用 `bash ../x86_64-build.sh all`，olddefconfig、bzImage、modules、modules_install 均通过，退出码为 0。两台运行的内核均为 `7.4.0-rc6+ #4 SMP PREEMPT_DYNAMIC`。构建配置与两台机器解压后的 `/proc/config.gz` 一致。改动仅涉及服务端模块，核对加载模块的 `srcversion` 以区分版本。
+- smb server 使用 ksmbd，地址 `192.168.53.107`，共享 `test` 指向 ext4 上的 `/tmp/s_test`。两次均从虚拟机的启动脚本中临时过滤掉 `mkfs.ext4` 两行，复用现有的测试文件系统。没有修改启动脚本和共享配置。两版使用同一批目录和文件，在每次挂载前后核对目录树中路径名、大小、inode 的排序清单。
+- smb client 的地址为 `192.168.53.108`。两次均在开机约 60 秒时开始，先挂载 `vers=3.1.1,nounix,nohandlecache,username=root`，卸载后改用 `posix`。用 `findmnt` 检查实际选项。
 - 小目录为 2,000 个子目录，每个有 1 个空文件。大目录含 10,000 个空文件。每种挂载先各预热 1 次并核对路径数，含起点分别为 4,001 和 10,001。随后小目录和大目录交替，各计时 5 批。不清空缓存。
 - 每批用 Bash 5.2 的 `EPOCHREALTIME` 计量完整循环，包含每次启动 GNU find 4.9.0 的开销。执行 `LC_ALL=C find "$d/$tree" > /dev/null`。计时不含挂载、预热、读取计数器或写 CSV 的时间。目标版小目录每批至少 20 次、大目录至少 300 次，如低于 10 秒则继续遍历。父提交直接读取目标 CSV 对应行的实际次数。
 - `elapsed_us` 为整批墙钟耗时（微秒），`finds` 为该批遍历次数，`uptime_s` 为批次开始时客户端开机秒数。`queries` 与 `failed` 分别来自计时前后 `/proc/fs/cifs/Stats` 中 QueryDirectories 请求和失败计数的增量。
@@ -58,8 +58,8 @@
 
 | 运行时核对 | 父提交 | 目标提交 |
 |---|---|---|
-| qemu98 ksmbd srcversion | `66437475DE47BC08223E7B1` | `959BBF060E9A1D2D84F7E7A` |
-| qemu99 cifs srcversion | `959E2132D0E53AF765CC6E6` | `959E2132D0E53AF765CC6E6` |
+| smb server ksmbd srcversion | `66437475DE47BC08223E7B1` | `959BBF060E9A1D2D84F7E7A` |
+| smb client cifs srcversion | `959E2132D0E53AF765CC6E6` | `959E2132D0E53AF765CC6E6` |
 
 | 两版一致的文件或清单 | SHA-256 |
 |---|---|

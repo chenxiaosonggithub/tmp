@@ -8,7 +8,7 @@
 
 ## 每轮节省多少时间
 
-2026 年 12 月 16 日先测目标提交，再测父提交。每个版本、每种挂载、每个用例完整预热 1 轮，正式计时 5 轮。40 轮正式计时为 16.262～42.368 秒，8 轮预热最短 17.265 秒。
+先测目标提交，再测父提交。每个版本、每种挂载、每个用例完整预热 1 轮，正式计时 5 轮。40 轮正式计时为 16.262～42.368 秒，8 轮预热最短 17.265 秒。
 
 | 挂载方式 | 每轮工作量 | 父提交中位数 | 目标版中位数 | 每轮节省 | 耗时降幅 |
 | --- | --- | ---: | ---: | ---: | ---: |
@@ -28,7 +28,7 @@
 
 ## 怎样测
 
-qemu99（192.168.53.108）挂载 qemu98（192.168.53.107）的 ksmbd 共享 `//192.168.53.107/test`。两版均先挂载 `nounix`，后挂载 `posix`，其余选项为 `username=root,vers=3.1.1,nohandlecache,closetimeo=0`。两版的实际挂载选项逐项相同，见[目标版日志](results/target-bench.log)和[父提交日志](results/parent-bench.log)。
+smb client（192.168.53.108）挂载 smb server（192.168.53.107）的 ksmbd 共享 `//192.168.53.107/test`。两版均先挂载 `nounix`，后挂载 `posix`，其余选项为 `username=root,vers=3.1.1,nohandlecache,closetimeo=0`。两版的实际挂载选项逐项相同，见[目标版日志](results/target-bench.log)和[父提交日志](results/parent-bench.log)。
 
 每次使用同一个 3 MiB 文件。首尾各 1 MiB 是空洞，中间 1 MiB 是数据。两版复用同一个 ext4 卷和 inode 139266，内容 SHA-256 相同。`filefrag -v` 均只报告一个数据区间。每轮启动一个只读的 xfs_io，从客户端 tmpfs 读取预先生成的命令列表。hyperfine 记录整个进程耗时，输出也写入 tmpfs，计时结束后用 cmp 逐字节核对。
 
@@ -73,7 +73,7 @@ cd results
 bash ../summarize.sh && bash ../check-trace.sh
 ```
 
-两版均通过内核和模块编译、安装检查，KASAN 关闭。两台虚拟机每版均重启，`uname -r` 均为 `7.4.0-rc6+`。两版构建配置、bzImage 和 cifs.ko 的 SHA-256 一致，运行时 ksmbd Build ID 分别与构建产物匹配，见[核验记录](results/verification.log)。
+两版均通过内核和模块编译、安装检查。两台虚拟机每版均重启，`uname -r` 均为 `7.4.0-rc6+`。两版构建配置、bzImage 和 cifs.ko 的 SHA-256 一致，运行时 ksmbd Build ID 分别与构建产物匹配，见[核验记录](results/verification.log)。
 
 两版各启动一次，顺序固定。调度和缓存状态可能影响绝对耗时。时钟源均为 kvm-clock。两版服务端在计时前、目标版客户端在首轮预热期间各出现一次时钟看门狗超时，正式轮次未发现同类提示。关机时 QEMU 报告 qemu-ifdown 返回 256，重启后地址、挂载、数据和计数均通过检查。
 

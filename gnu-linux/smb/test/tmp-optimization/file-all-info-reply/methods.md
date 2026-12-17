@@ -8,7 +8,7 @@
 
 为避免覆盖现有日志，在构建机上按下方命令复制脚本、创建新的工作目录。三个终端均将 `work` 设为新目录的绝对路径。本次工作目录通过 NFS 共享，与被测的 CIFS 挂载分开。需要 Bash、GCC、cifs-utils、util-linux、hyperfine、jq、awk、Python 3.10 以上版本及内核 tracefs 的函数跟踪和 kmem 事件。
 
-从三个本地交互终端分别执行 `bash ~/ssh-from-ai.sh 1`、`bash ~/ssh-from-ai.sh 2`、`bash ~/ssh-from-ai.sh 3`。对应 ai-build、qemu99、qemu98。先检查会话空闲，用以下命令确定当前环境。
+从三个本地交互终端分别执行 `bash ~/ssh-from-ai.sh 1`、`bash ~/ssh-from-ai.sh 2`、`bash ~/ssh-from-ai.sh 3`。对应 ai-build、smb client、smb server。先检查会话空闲，用以下命令确定当前环境。
 
 ```bash
 printf '%s@%s\n' "$(id -un)" "$(hostname)"
@@ -72,12 +72,14 @@ cp x86_64-build/mod/lib/modules/*/kernel/fs/smb/server/ksmbd.ko "$pair/$v.ko"
 
 构建通过后，在两个 QEMU 终端的 `root@workspace-fedora` 分别启动。若有旧虚拟机，先确认是空闲的 `root@gnu`，用 `poweroff` 关机并确认已返回 Docker。其他机器复测时可用 `lscpu -e=CPU,CORE,SOCKET,NODE` 选两组不重叠的物理核心，两个版本必须固定。这里的 `taskset` 限定整台虚拟机的调度范围。
 
-```bash
-# qemu99 客户端
-cd /home/chenxiaosong/qemu-kernel/vm/99.fedora/ && taskset -c 16-19 bash start.sh
+在各自的终端中，将 `SMB_CLIENT_VM_DIR` 和 `SMB_SERVER_VM_DIR` 分别设为 smb client 和 smb server 的虚拟机启动目录。每个终端只执行对应的命令。
 
-# qemu98 服务端
-cd /home/chenxiaosong/qemu-kernel/vm/98.fedora/ && taskset -c 20-23 bash start.sh
+```bash
+# smb client
+cd "$SMB_CLIENT_VM_DIR" && taskset -c 16-19 bash start.sh
+
+# smb server
+cd "$SMB_SERVER_VM_DIR" && taskset -c 20-23 bash start.sh
 ```
 
 登录后确认两端为 `root@gnu`，核对内核版本、时钟源与内核 notes。待 `ens2` 获得地址后再访问家目录。家目录尚未挂载时补挂。
@@ -95,7 +97,7 @@ findmnt -rn -M /home/chenxiaosong || mount -t nfs -o retry=0 172.21.20.210:/ /ho
 cd "$work"
 ```
 
-在 qemu98 用 `lsblk -f` 确认以下 UUID 对应空闲的 ext4 测试卷。检查 ksmbd 尚未启动且 `/usr/local/etc/ksmbd/ksmbd.conf` 的 `[test]` 指向 `/tmp/s_test`。该机 `~/ksmbd-svr-setup.sh` 会格式化两块磁盘并改变系统设置。这里直接挂载同一个已有卷，保留文件、inode 和原配置。
+在 smb server 用 `lsblk -f` 确认以下 UUID 对应空闲的 ext4 测试卷。检查 ksmbd 尚未启动且 `/usr/local/etc/ksmbd/ksmbd.conf` 的 `[test]` 指向 `/tmp/s_test`。该机 `~/ksmbd-svr-setup.sh` 会格式化两块磁盘并改变系统设置。这里直接挂载同一个已有卷，保留文件、inode 和原配置。
 
 ```bash
 uuid=159fd87e-6ac3-4d44-b803-3345f43a6f15
@@ -114,10 +116,10 @@ cat /proc/fs/ksmbd/server > "results/$v-ctrl.before"
 
 ## 3. 核对查询并计时
 
-在 qemu99 用实际服务端地址，确认 `/mnt` 空闲且没有其他 CIFS 挂载。设置 SMB 测试账号密码。以下步骤在目标版、父提交上顺序相同。
+在 smb client 用实际服务端地址，确认 `/mnt` 空闲且没有其他 CIFS 挂载。设置 SMB 测试账号密码。以下步骤在目标版、父提交上顺序相同。
 
 ```bash
-# qemu99
+# smb client
 server=192.168.53.107
 read -rs -p 'SMB password ' PASSWD
 echo
@@ -125,16 +127,16 @@ export PASSWD
 bash client.sh "$server" control > "results/$v-control.log" 2>&1 &&
 tail -13 "results/$v-control.log"
 
-# 出现 complete control 后，在 qemu98 执行
+# 出现 complete control 后，在 smb server 执行
 cat /proc/fs/ksmbd/server > "results/$v-ctrl.after"
 cp "results/$v-ctrl.after" "results/$v.before"
 
-# qemu99
+# smb client
 bash client.sh "$server" bench > "results/$v-bench.log" 2>&1 &&
 tail -4 "results/$v-bench.log"
 mountpoint /mnt
 
-# 出现 complete bench 且 /mnt 已卸载后，在 qemu98 执行
+# 出现 complete bench 且 /mnt 已卸载后，在 smb server 执行
 cat /proc/fs/ksmbd/server > "results/$v.after"
 ```
 
@@ -154,17 +156,17 @@ env -u PASSWD taskset -c 1 hyperfine --shell=none --runs 1 --style none \
 ## 4. 在计时外核验请求类型与分配
 
 ```bash
-# qemu99
+# smb client
 bash client.sh "$server" trace 2>&1 | tee "results/$v-trace-client.log"
 ```
 
-1. 看到 `READY nounix` 后，在 qemu98 启动 [trace-server.sh](trace-server.sh)。
-2. 看到 `TRACING` 后，在 qemu99 按一次回车。客户端依次对 64、134、135、200 字节文件名各做 10 次查询。
-3. 等 `DONE nounix`，在 qemu98 按回车停止跟踪。脚本退出并删除独立 tracefs 实例后，再在 qemu99 按回车关闭文件并卸载。
+1. 看到 `READY nounix` 后，在 smb server 启动 [trace-server.sh](trace-server.sh)。
+2. 看到 `TRACING` 后，在 smb client 按一次回车。客户端依次对 64、134、135、200 字节文件名各做 10 次查询。
+3. 等 `DONE nounix`，在 smb server 按回车停止跟踪。脚本退出并删除独立 tracefs 实例后，再在 smb client 按回车关闭文件并卸载。
 4. 看到 `READY posix` 后，将下方 `mode` 改为 `posix`，重复前述操作。确认 `complete trace` 和 `/mnt` 已卸载。
 
 ```bash
-# qemu98
+# smb server
 mode=nounix
 bash trace-server.sh 2>&1 | tee "results/$v-$mode-trace.log"
 ```
@@ -173,7 +175,7 @@ bash trace-server.sh 2>&1 | tee "results/$v-$mode-trace.log"
 
 ## 5. 切换到父提交，复算各自启动的数据
 
-目标版拿到计时和跟踪数据后，在 qemu99 执行 `unset PASSWD`，确认没有残留挂载。保留 `names` 和测试文件。qemu98 等待连接和打开文件数都归零，停止服务并卸载测试卷。
+目标版拿到计时和跟踪数据后，在 smb client 执行 `unset PASSWD`，确认没有残留挂载。保留 `names` 和测试文件。smb server 等待连接和打开文件数都归零，停止服务并卸载测试卷。
 
 ```bash
 grep -Eq '^clients:[[:space:]]+0$' /proc/fs/ksmbd/server &&
@@ -204,17 +206,17 @@ set -o pipefail
 保留父提交测试后的两台虚拟机、测试卷、文件和工作目录。确保跟踪已关闭、客户端已卸载、服务端空闲。下面的操作仅适用于专用测试机。对每个编号依次执行一次以下三步。从 0 开始，每次看到 `CLOSED` 才递增 `i`，直到 9。`pair` 使用构建时输出的实际目录。
 
 ```bash
-# qemu98
+# smb server
 # 输入构建机上 mktemp 创建的 pair 目录绝对路径
 read -r -p 'pair=' pair
 i=0
 bash paired.sh start "$i" "$pair"
 
-# 出现 READY 后在 qemu99 执行
+# 出现 READY 后在 smb client 执行
 i=0
 bash paired.sh client "$i" "$server"
 
-# 出现 DONE 后在 qemu98 执行
+# 出现 DONE 后在 smb server 执行
 bash paired.sh finish "$i"
 ```
 
@@ -236,8 +238,8 @@ bash paired.sh finish "$i"
 
 ## 7. 清理和恢复
 
-1. 在 qemu99 执行 `unset PASSWD`，确认 `/mnt` 已卸载。
-2. 在 qemu98 等待服务端空闲，执行 `bash server.sh cleanup | tee results/cleanup.log`。该命令检查测试文件和内容后只删除本次 4 个文件和 `names`。按第 5 节停服务、卸载测试卷。两端核实身份后关机。
+1. 在 smb client 执行 `unset PASSWD`，确认 `/mnt` 已卸载。
+2. 在 smb server 上等待服务空闲，执行 `bash server.sh cleanup | tee results/cleanup.log`。该命令检查测试文件和内容后只删除本次 4 个文件和 `names`。按第 5 节停服务、卸载测试卷。两端核实身份后关机。
 3. 在原 ai-build 终端完成对比后删除两个临时副本，切回原分支并核对原 HEAD。
 
 ```bash

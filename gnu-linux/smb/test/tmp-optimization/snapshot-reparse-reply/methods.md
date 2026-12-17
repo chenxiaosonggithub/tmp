@@ -27,8 +27,8 @@ bash "$src/prepare.sh" "$d" && echo "/tmp/9p/${work##*/}/case"
 
 ## 执行与核对
 
-1. 从[选择内核](../../optimization/common/methods.md#选择内核)开始，按双机步骤准备本例所需模块，启动 qemu98 和 qemu99，设置 `tag`、`ip` 及 `PASSWD`。
-2. 只检查脚本时用 `tag=smoke`。qemu98 执行 `bash server.sh "$tag" create`，qemu99 执行 `bash client.sh "$ip" "$tag" smoke`。两种挂载各跑 4 次，检查 `PASS smoke 7`，再按[清理步骤](../../optimization/common/methods.md#每版清理和关机)执行 `cleanup`。
+1. 从[选择内核](../../optimization/common/methods.md#选择内核)开始，按双机步骤准备本例所需模块，启动 smb server 和 smb client，设置 `tag`、`ip` 及 `PASSWD`。
+2. 只检查脚本时用 `tag=smoke`。smb server 执行 `bash server.sh "$tag" create`，smb client 执行 `bash client.sh "$ip" "$tag" smoke`。两种挂载各跑 4 次，检查 `PASS smoke 7`，再按[清理步骤](../../optimization/common/methods.md#每版清理和关机)执行 `cleanup`。
 3. 正式复测使用新工作目录，按[双机步骤](../../optimization/common/methods.md)保留两端日志。先测 `target` 再测 `parent`。两版分别用 `create` 和 `reuse`，保持相同的文件和挂载参数。关闭跟踪后执行 `bash client.sh "$ip" "$tag" test > "results/$tag.log" 2>&1`。每种挂载预检 12 次、预热 4,096 次，正式测 3 轮，每轮都必须超过 10 秒。
 4. 两版完成后，在 ai-build 运行 `python3 "$d/summarize.py"` 和 `python3 "$d/report.py"`。确认 `results/samples.tsv` 有 12 条正式记录，`results/summary.tsv` 有两行结果，并恢复原分支。
 

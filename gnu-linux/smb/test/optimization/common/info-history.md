@@ -6,7 +6,7 @@
 
 ## 同一次开机只换客户端模块
 
-2026 年 12 月 17 日实测。两台虚拟机、ksmbd、共享、测试文件保持不变。每个补丁都与父提交比较。每组先完整预热一对，再测 6 对，目标提交和父提交各先测 3 次。一次加载后依次挂载 `nounix` 和 `posix`，每种挂载各执行一轮，下一次加载前卸载。即使版本相同也重载模块。所有正式轮均保留。
+两台虚拟机、ksmbd、共享、测试文件保持不变。每个补丁都与父提交比较。每组先完整预热一对，再测 6 对，目标提交和父提交各先测 3 次。一次加载后依次挂载 `nounix` 和 `posix`，每种挂载各执行一轮，下一次加载前卸载。即使版本相同也重载模块。所有正式轮均保留。
 
 | 操作 | 挂载 | 父提交 6 轮合计 | 目标提交 6 轮合计 | 平均每轮节省 | 总耗时降幅 | 配对节省中位数 | 配对降幅中位数 | 目标更快 |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -45,9 +45,9 @@
 
 ## 单一变量和计数核验
 
-- 两台 Fedora QEMU 的内核均为 `7.4.0-rc6+`，时钟源为 `kvm-clock`。qemu99 绑定宿主机 CPU 16～19，qemu98 绑定 CPU 20～23，计时程序绑在客户端 vCPU 1。没有独占宿主机，网络和调度等待都计入墙钟时间。
-- [SET_INFO](../../tmp-optimization/set-info/results/history/set-build.log)、[QUERY_INFO](../../tmp-optimization/query-info/results/history/query-build.log)、[父提交](../../tmp-optimization/query-info/results/history/base-build.log) 三次构建均启用 `CONFIG_CIFS_STATS2`，关闭 KASAN。`.config`、bzImage、内核 notes、`ksmbd.ko` 的 SHA-256 相同。`cifs.ko` 不同，每次都核对加载的 Build ID。交替测试还核对两端启动 ID 未变。
-- qemu99（192.168.53.108）将 qemu98 的 `//192.168.53.107/test` 挂到 `/mnt`，ksmbd 配置未改。固定 `username=root,vers=3.1.1,actimeo=3600,nohandlecache,closetimeo=0,nostrictsync`，分别加 `nounix` 和 `posix`。按实际挂载选项分组，两个模式之间不计算降幅。复用同一 ext4 卷的同一个文件，inode 为 16385。
+- 两台 Fedora QEMU 的内核均为 `7.4.0-rc6+`，时钟源为 `kvm-clock`。smb client 绑定宿主机 CPU 16～19，smb server 绑定 CPU 20～23，计时程序绑在客户端 vCPU 1。没有独占宿主机，网络和调度等待都计入墙钟时间。
+- [SET_INFO](../../tmp-optimization/set-info/results/history/set-build.log)、[QUERY_INFO](../../tmp-optimization/query-info/results/history/query-build.log)、[父提交](../../tmp-optimization/query-info/results/history/base-build.log) 三次构建均启用 `CONFIG_CIFS_STATS2`。`.config`、bzImage、内核 notes、`ksmbd.ko` 的 SHA-256 相同。`cifs.ko` 不同，每次都核对加载的 Build ID。交替测试还核对两端启动 ID 未变。
+- smb client（192.168.53.108）将 smb server 的 `//192.168.53.107/test` 挂到 `/mnt`，ksmbd 配置未改。固定 `username=root,vers=3.1.1,actimeo=3600,nohandlecache,closetimeo=0,nostrictsync`，分别加 `nounix` 和 `posix`。按实际挂载选项分组，两个模式之间不计算降幅。复用同一 ext4 卷的同一个文件，inode 为 16385。
 
 72 轮含预热共 12,960,000 次操作。每轮客户端 `SMBs` 和目标命令均增加 180,000，其他命令、失败、重连增量均为 0。每轮结束在计时外强制查大小，服务端按阶段核验内容为 `hello`。两项操作、两种挂载的 `/proc/fs/cifs/Stats` 缓冲池计数结果完全一致。
 

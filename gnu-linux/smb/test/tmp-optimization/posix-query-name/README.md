@@ -8,7 +8,7 @@
 
 ## 分别启动两版内核的测试
 
-2026 年 12 月 16 日实测。每种挂载完整预热 1 轮，再正式测 5 轮，每轮 200,000 次强制属性查询。20 轮正式计时为 21.587～25.478 秒，4 轮预热为 21.871～24.850 秒。下表按未舍入的中位数计算。每轮减少时间等于父提交耗时减目标版耗时，降幅为减少时间除以父提交耗时。
+每种挂载完整预热 1 轮，再正式测 5 轮，每轮 200,000 次强制属性查询。20 轮正式计时为 21.587～25.478 秒，4 轮预热为 21.871～24.850 秒。下表按未舍入的中位数计算。每轮减少时间等于父提交耗时减目标版耗时，降幅为减少时间除以父提交耗时。
 
 | SMB 3.1.1 挂载 | 父提交中位数 | 目标版中位数 | 每轮减少 | 耗时降幅 |
 | --- | ---: | ---: | ---: | ---: |
@@ -52,9 +52,9 @@
 
 两台 x86-64 Fedora QEMU 虚拟机上都使用 `7.4.0-rc6+` 和 `kvm-clock`。先测目标提交，再测父提交。两版均重新编译并重启两台虚拟机。只在同一挂载方式内比较。
 
-- [目标版构建](results/target-build.log)和[父提交构建](results/parent-build.log)中，源码差异只有 `fs/smb/server/smb2pdu.c`。KASAN 关闭，内核配置、镜像、内核 notes 和 `cifs.ko` 的 SHA-256 一致。`ksmbd.ko` 不同，实际加载的两个模块 Build ID 均与当次构建一致。
-- [目标版服务端](results/target-verify.log)和[父提交服务端](results/parent-verify.log)都是 qemu98 上的 ksmbd，未修改共享配置。复用同一 ext4 卷和同一批文件。计时文件位于共享根目录，名字为 64 字节 ASCII，inode 16385，内容为 5 字节 `hello`。
-- qemu99（192.168.53.108）把 `//192.168.53.107/test` 挂载到 `/mnt`。两版均先用 `nounix`，再用 `posix`，其他指定选项都是 `username=root,vers=3.1.1,actimeo=3600,nohandlecache,closetimeo=0`。脚本核对实际挂载选项和测试程序摘要。
+- [目标版构建](results/target-build.log)和[父提交构建](results/parent-build.log)中，源码差异只有 `fs/smb/server/smb2pdu.c`。内核配置、镜像、内核 notes 和 `cifs.ko` 的 SHA-256 一致。`ksmbd.ko` 不同，实际加载的两个模块 Build ID 均与当次构建一致。
+- [目标版服务端](results/target-verify.log)和[父提交服务端](results/parent-verify.log)都是 smb server 上的 ksmbd，未修改共享配置。复用同一 ext4 卷和同一批文件。计时文件位于共享根目录，名字为 64 字节 ASCII，inode 16385，内容为 5 字节 `hello`。
+- smb client（192.168.53.108）把 `//192.168.53.107/test` 挂载到 `/mnt`。两版均先用 `nounix`，再用 `posix`，其他指定选项都是 `username=root,vers=3.1.1,actimeo=3600,nohandlecache,closetimeo=0`。脚本核对实际挂载选项和测试程序摘要。
 - 用 [query.c](query.c) 在预先打开的只读文件描述符上执行 `statx`，设置 `AT_EMPTY_PATH | AT_STATX_FORCE_SYNC`，每次校验大小为 5。这对应补丁说明中的 `stat --cached=never` 查询，单进程循环避免重复启动命令。hyperfine 测量整个进程，包括客户端、网络、服务端和返回值校验。文件准备、挂载、打开、读计数以及跟踪均在计时外。
 
 ## 为什么需要两种挂载

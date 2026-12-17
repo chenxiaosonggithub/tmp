@@ -8,7 +8,7 @@
 
 ## 每轮节省多少时间
 
-2026 年 12 月 16 日实测目标提交和父提交。每组取 5 轮正式计时的中位数。40 轮正式计时为 12.026～36.967 秒，8 轮预热最短 12.076 秒。全部超过 10 秒。
+每组取 5 轮正式计时的中位数。40 轮正式计时为 12.026～36.967 秒，8 轮预热最短 12.076 秒。全部超过 10 秒。
 
 | SMB 3.1.1 挂载 | 查询内容 | 父提交中位数 | 目标版中位数 | 每轮节省 | 耗时降幅 |
 | --- | --- | ---: | ---: | ---: | ---: |
@@ -32,8 +32,8 @@ Linux CIFS 的 `smb2_ioctl_query_info()` 每次发送一个 `CREATE / QUERY_INFO
 
 ## 如何控制变量
 
-- 先测目标版，再测父提交。两版仅 `fs/smb/server/smb2pdu.c` 有源码差异。两台 Fedora QEMU 虚拟机每版均重新启动，内核版本均为 `7.4.0-rc6+`，时钟源为 `kvm-clock`。核对 [目标版构建](results/target-build.log) 与 [父提交构建](results/parent-build.log)，两次 KASAN 都关闭，`.config`、`bzImage`、`cifs.ko` 和内核 notes 摘要相同。`ksmbd.ko` 不同，加载的模块 Build ID 分别匹配各自的构建产物。
-- qemu99（192.168.53.108）挂载 qemu98（192.168.53.107）的 ksmbd 共享 `//192.168.53.107/test`。两版都先测 `nounix`，后测 `posix`。其他挂载选项均为 `username=root,vers=3.1.1,actimeo=3600,nohandlecache,closetimeo=0`。同一挂载方式下的实际选项、计时工具和测试程序摘要一致。
+- 先测目标版，再测父提交。两版仅 `fs/smb/server/smb2pdu.c` 有源码差异。两台 Fedora QEMU 虚拟机每版均重新启动，内核版本均为 `7.4.0-rc6+`，时钟源为 `kvm-clock`。核对 [目标版构建](results/target-build.log) 与 [父提交构建](results/parent-build.log)。两版的 `.config`、`bzImage`、`cifs.ko` 和内核 notes 摘要相同。`ksmbd.ko` 不同，加载的模块 Build ID 分别匹配各自的构建产物。
+- smb client（192.168.53.108）挂载 smb server（192.168.53.107）的 ksmbd 共享 `//192.168.53.107/test`。两版都先测 `nounix`，后测 `posix`。其他挂载选项均为 `username=root,vers=3.1.1,actimeo=3600,nohandlecache,closetimeo=0`。同一挂载方式下的实际选项、计时工具和测试程序摘要一致。
 - [目标版服务端](results/target-verify.log)和[父提交服务端](results/parent-verify.log)使用同一个 ext4 测试卷和空文件（inode 16385），ksmbd 配置未修改。文件系统共 1,268,648 个分配单元，调用者可用 1,198,690 个，实际可用 1,268,322 个，每个 4,096 字节。两版的查询结果逐字节相同，与服务端容量及文件时间相符。
 - [目标版计时](results/target-bench.log)和[父提交计时](results/parent-bench.log)都在每组第 0 轮完整预热后取第 1～5 轮。每轮 hyperfine 测量单个客户端进程，包含 120,000 次同步往返和返回内容校验。挂载、编译、打开文件描述符、读取计数和跟踪在计时外。每版只进行一次正式启动，固定顺序及宿主机调度可能影响绝对耗时。这组数据只适用于上述两种复合查询。
 

@@ -1,12 +1,12 @@
 # 复测 ksmbd 短 POSIX 文件名查询耗时
 
-qemu99 上的 Linux CIFS 客户端在已打开文件上串行执行 200,000 次强制属性刷新，qemu98 上的 ksmbd 回答每次查询。每种挂载先完整预热 1 轮，再测 5 轮。只比较同一挂载方式下的目标版和父提交。
+smb client 上的 Linux CIFS 客户端在已打开文件上串行执行 200,000 次强制属性刷新，smb server 上的 ksmbd 回答每次查询。每种挂载先完整预热 1 轮，再测 5 轮。只比较同一挂载方式下的目标版和父提交。
 
 ## 1. 准备和构建
 
 以下命令将脚本和查询程序复制到新的工作目录，避免覆盖已有数据。确保构建机和两台虚拟机都能访问该目录，且目录位于被测 SMB 共享之外。需要 Bash、GCC、cifs-utils、util-linux、coreutils、awk、hyperfine、jq、Python 3 和支持函数跟踪及 kmem 事件的 tracefs。
 
-用三个本地交互终端分别执行 `bash ~/ssh-from-ai.sh 1`、`bash ~/ssh-from-ai.sh 2`、`bash ~/ssh-from-ai.sh 3`，对应 ai-build、qemu99 客户端、qemu98 服务端。用下列命令确认各终端的身份和环境。
+用三个本地交互终端分别执行 `bash ~/ssh-from-ai.sh 1`、`bash ~/ssh-from-ai.sh 2`、`bash ~/ssh-from-ai.sh 3`，对应 ai-build、smb client、smb server。用下列命令确认各终端的身份和环境。
 
 ```bash
 printf '%s@%s\n' "$(id -un)" "$(hostname)"
@@ -65,11 +65,13 @@ rc=$?
 
 构建通过后，在两个 QEMU 终端的 `root@workspace-fedora` 分别执行各自的启动命令。若有旧虚拟机，只在确认是 `root@gnu` 且无正在进行的工作后关机，等回到 Docker 后再启动。
 
+在各自的终端中，将 `SMB_CLIENT_VM_DIR` 和 `SMB_SERVER_VM_DIR` 分别设为 smb client 和 smb server 的虚拟机启动目录。每个终端只执行对应的命令。
+
 ```bash
-# qemu99
-cd /home/chenxiaosong/qemu-kernel/vm/99.fedora/ && bash start.sh
-# qemu98
-cd /home/chenxiaosong/qemu-kernel/vm/98.fedora/ && bash start.sh
+# smb client
+cd "$SMB_CLIENT_VM_DIR" && bash start.sh
+# smb server
+cd "$SMB_SERVER_VM_DIR" && bash start.sh
 ```
 
 登录后再次确认两端均为 `root@gnu`，核实内核 notes 与构建一致。等 ens2 获得 IPv4 地址后再访问工作目录。本次目标版登录时 DHCP 尚未完成，家目录的自动 NFS 挂载失败，网络就绪后补挂成功。父提交自动挂载成功。NFS 用于读取脚本和保存日志，计时程序在客户端本地临时目录运行。
@@ -87,7 +89,7 @@ findmnt -rn -M /home/chenxiaosong || mount -t nfs -o retry=0 172.21.20.210:/ /ho
 cd "$work"
 ```
 
-在 qemu98 用 `lsblk -f` 确认下面的 UUID 对应空闲的 ext4 测试卷，检查 ksmbd 尚未启动、`/usr/local/etc/ksmbd/ksmbd.conf` 中的 `[test]` 指向 `/tmp/s_test`。使用现有卷，不格式化。两版都执行以下命令。
+在 smb server 用 `lsblk -f` 确认下面的 UUID 对应空闲的 ext4 测试卷，检查 ksmbd 尚未启动、`/usr/local/etc/ksmbd/ksmbd.conf` 中的 `[test]` 指向 `/tmp/s_test`。使用现有卷，不格式化。两版都执行以下命令。
 
 ```bash
 uuid=159fd87e-6ac3-4d44-b803-3345f43a6f15
@@ -106,10 +108,10 @@ cat /proc/fs/ksmbd/server > "results/$v-ctrl.before"
 
 ## 3. 对照与计时
 
-在 qemu99 确认 `/mnt` 空闲且没有其他 CIFS 挂载。用 qemu98 的实际 ens2 地址。按提示输入 SMB 测试用户密码。每个阶段由 [client.sh](client.sh) 按 `nounix`、`posix` 顺序分别挂载、核实选项、只读打开文件、执行查询、关闭并卸载。先做不计时的单次查询对照，用于核实计数及区分挂载等操作带来的固定开销。本次两版都在开机约 107 秒后做对照，约 117 秒后开始预热，避开启动阶段。
+在 smb client 确认 `/mnt` 空闲且没有其他 CIFS 挂载。用 smb server 的实际 ens2 地址。按提示输入 SMB 测试用户密码。每个阶段由 [client.sh](client.sh) 按 `nounix`、`posix` 顺序分别挂载、核实选项、只读打开文件、执行查询、关闭并卸载。先做不计时的单次查询对照，用于核实计数及区分挂载等操作带来的固定开销。本次两版都在开机约 107 秒后做对照，约 117 秒后开始预热，避开启动阶段。
 
 ```bash
-# qemu99
+# smb client
 server=192.168.53.107
 read -rs -p 'SMB password ' PASSWD
 echo
@@ -117,16 +119,16 @@ export PASSWD
 bash client.sh "$server" control > "results/$v-control.log" 2>&1 &&
 tail -5 "results/$v-control.log"
 
-# 确认 complete control 后，在 qemu98 执行
+# 确认 complete control 后，在 smb server 执行
 cat /proc/fs/ksmbd/server > "results/$v-ctrl.after"
 cat /proc/fs/ksmbd/server > "results/$v.before"
 
-# qemu99
+# smb client
 bash client.sh "$server" bench > "results/$v-bench.log" 2>&1 &&
 tail -4 "results/$v-bench.log"
 mountpoint /mnt
 
-# 确认 complete bench 且 /mnt 已卸载后，在 qemu98 执行
+# 确认 complete bench 且 /mnt 已卸载后，在 smb server 执行
 cat /proc/fs/ksmbd/server > "results/$v.after"
 ```
 
@@ -143,16 +145,16 @@ env -u PASSWD hyperfine --shell=none --runs 1 --style none \
 
 ## 4. 单独跟踪文件名分配
 
-先在 qemu99 启动跟踪用例。每次挂载都会预先打开 4 个文件，依次对应文件描述符 9、8、7、6。
+先在 smb client 启动跟踪用例。每次挂载都会预先打开 4 个文件，依次对应文件描述符 9、8、7、6。
 
 ```bash
 bash client.sh "$server" trace 2>&1 | tee "results/$v-trace-client.log"
 unset PASSWD
 ```
 
-1. 看到 `READY nounix` 后，在 qemu98 执行下方两行命令。
-2. 看到服务端 `TRACING` 后，在 qemu99 按回车。客户端按 64、127、128、129 字节的顺序各执行 10 次相同的强制属性刷新，每次检查大小。
-3. 看到 `DONE nounix` 后，在 qemu98 按回车关闭跟踪。等脚本完成后，在 qemu99 按回车关闭文件并卸载。
+1. 看到 `READY nounix` 后，在 smb server 执行下方两行命令。
+2. 看到服务端 `TRACING` 后，在 smb client 按回车。客户端按 64、127、128、129 字节的顺序各执行 10 次相同的强制属性刷新，每次检查大小。
+3. 看到 `DONE nounix` 后，在 smb server 按回车关闭跟踪。等脚本完成后，在 smb client 按回车关闭文件并卸载。
 4. 看到 `READY posix` 后，将下方的 `mode` 改成 `posix`，重复上述步骤。最终确认 `complete trace` 和 `/mnt` 已卸载。
 
 ```bash
@@ -164,7 +166,7 @@ bash trace-server.sh 2>&1 | tee "results/$v-$mode-trace.log"
 
 ## 5. 切换到父提交、复算和恢复
 
-在 qemu98 检查 `/proc/fs/ksmbd/server`，等待连接及打开文件数归零。先保留目标版的 4 个文件和 `names`。两版均在核验完成后执行下列命令，本次在父提交对比后还进行了第 6 节的交替测试，因此第二次关机前也保留文件和 `names`，到最后一次测试完成才清理。
+在 smb server 检查 `/proc/fs/ksmbd/server`，等待连接及打开文件数归零。先保留目标版的 4 个文件和 `names`。两版均在核验完成后执行下列命令，本次在父提交对比后还进行了第 6 节的交替测试，因此第二次关机前也保留文件和 `names`，到最后一次测试完成才清理。
 
 ```bash
 # 仅在所有测试结束后执行。若后续还有测试则跳过此行。
@@ -223,7 +225,7 @@ cp x86_64-build/mod/lib/modules/*/kernel/fs/smb/server/ksmbd.ko "$pair/target.ko
 sha256sum "$pair"/*.ko
 ```
 
-两台虚拟机按第 2 节启动，设 `v=paired`，进入相同工作目录。qemu98 挂好原卷，启动 ksmbd，只执行 `bash server.sh reuse > results/paired-verify.log` 检查旧文件。qemu99 按第 3 节设置 `server` 和 `PASSWD`。先在工作目录生成单轮脚本。只改循环轮数和脚本自身的哈希记录路径。程序、负载、计时命令、挂载参数和校验均保持不变。
+两台虚拟机按第 2 节启动，设 `v=paired`，进入相同工作目录。smb server 挂好原卷，启动 ksmbd，只执行 `bash server.sh reuse > results/paired-verify.log` 检查旧文件。smb client 按第 3 节设置 `server` 和 `PASSWD`。先在工作目录生成单轮脚本。只改循环轮数和脚本自身的哈希记录路径。程序、负载、计时命令、挂载参数和校验均保持不变。
 
 ```bash
 sed 's/for i in {0..5}/for i in 0/; s/ client.sh query.c/ single.sh query.c/' client.sh > single.sh
@@ -242,16 +244,16 @@ sed 's/for i in {0..5}/for i in 0/; s/ client.sh query.c/ single.sh query.c/' cl
 两端对同一块设置相同的 `i`，从 0 按顺序执行到 9。以下以第 0 块为例。服务端的 `pair` 改为第 5 节创建的目录在虚拟机中的路径。
 
 ```bash
-# qemu98
+# smb server
 pair=pair.xvcnCa
 i=0
 bash paired.sh start "$i" "$pair"
 
-# 显示 READY 后在 qemu99 执行
+# 显示 READY 后在 smb client 执行
 i=0
 bash paired.sh client "$i" "$server"
 
-# 显示 DONE 后在 qemu98 执行
+# 显示 DONE 后在 smb server 执行
 bash paired.sh finish "$i"
 ```
 

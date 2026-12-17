@@ -2,7 +2,7 @@
 
 **Subject** `smb/server: use a small reply buffer for standalone security queries` · [补丁索引](../README.md)
 
-2026-12-15 · Fedora QEMU · SMB 3.1.1 · 目标提交对比父提交
+Fedora QEMU · SMB 3.1.1 · 目标提交对比父提交
 
 在本次 65,536 次读取的批量测试中，优化后 small 的中位耗时降低 **57.67%（nounix）和 58.49%（posix）**，large 降低 **52.52%（nounix）和 53.95%（posix）**。40 次正式计时全部成功，范围为 10.997 至 37.713 秒。同一组内，优化后最慢的一次仍快于父提交最快的一次。
 
@@ -49,11 +49,11 @@
 ## 测试环境和方法
 
 - 在同一工作树上，以 `bash ../x86_64-build.sh all` 分别构建优化提交和父提交。两种模式均先测优化提交再测父提交，每次都重新启动两台 Fedora QEMU 虚拟机。
-- qemu99 为客户端（192.168.53.108），qemu98 为 ksmbd 服务端（192.168.53.107）。两端使用 4 个 vCPU、`kvm-clock` 和内核 `7.4.0-rc6+`。服务端沿用同一份配置，`test` 共享指向 ext4 上的 `/tmp/s_test`。客户端使用 `vers=3.1.1,nohandlecache,username=root`，另加 `nounix` 或 `posix`，实际挂载的缓存模式均为 `cache=strict`。
+- smb client 的地址为 `192.168.53.108`，smb server 在 `192.168.53.107` 上运行 ksmbd。两端使用 4 个 vCPU、`kvm-clock` 和内核 `7.4.0-rc6+`。服务端沿用同一份配置，`test` 共享指向 ext4 上的 `/tmp/s_test`。客户端使用 `vers=3.1.1,nohandlecache,username=root`，另加 `nounix` 或 `posix`，实际挂载的缓存模式均为 `cache=strict`。
 - `findmnt` 输出的独立字段 `posix` 对应当前共享的 `tcon->posix_extensions`。核对时按完整选项匹配，排除 `mapposix` 和 `posixpaths`。两次 POSIX 挂载还记录了 `Dialect 0x311 posix`。
 - 两个空文件均采用基本权限 0644。`large` 额外添加 17 个用户 ACL，UID 30001 至 30017，权限均为 `---`。分别对返回的安全描述符校验长度和 SHA-256。
 - 试跑每个文件 4,000 次，仅用于确认工作量。正式测试先测 small 再测 large，用文件描述符 8 和 9 保持两个文件打开。hyperfine 1.19.0 以 `--shell=none --warmup 1 --runs 5` 测量，每轮显式执行一次 Bash，展开 65,536 个相同的文件名，用 `exec` 启动一个 `getfattr --only-values -n system.smb3_acl`。输出交给 hyperfine 丢弃，计时包含 Bash 展开。试跑和预热均未计入样本。
-- `nounix` 数据直接使用同日上一轮保存的原始 JSON、日志和计数器。两轮的服务端脚本、文件准备、预热、参数展开和计时代码一致。共用版 `client.sh` 将固定的 `nounix` 校验改为按传入的挂载模式检查，另保存 `mode.txt`。
+- `nounix` 数据直接使用上一轮保存的原始 JSON、日志和计数器。两轮的服务端脚本、文件准备、预热、参数展开和计时代码一致。共用版 `client.sh` 将固定的 `nounix` 校验改为按传入的挂载模式检查，另保存 `mode.txt`。
 
 ## 如何复现
 
@@ -62,7 +62,7 @@
 在每个待测版本启动后，在服务端启动 ksmbd 并准备文件。
 
 ```bash
-# qemu98
+# smb server
 bash ~/ksmbd-svr-setup.sh
 bash bench.sh server
 ```
@@ -70,7 +70,7 @@ bash bench.sh server
 在客户端根据本轮的挂载方式及实际启动的版本选择参数。在执行挂载时按提示输入密码，脚本会做试跑、正式计时、导出数据和卸载。
 
 ```bash
-# qemu99
+# smb client
 results=/tmp/9p/acl-results-new
 mode=posix       # nounix 或 posix
 version=target   # target 或 parent

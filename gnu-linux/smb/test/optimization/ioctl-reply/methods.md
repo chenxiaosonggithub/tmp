@@ -1,6 +1,6 @@
 # 复测步骤
 
-在两台 Fedora x86_64 虚拟机上运行。qemu99 是 Linux CIFS 客户端，qemu98 是 ksmbd 服务端。客户端使用 cifs-utils、xfsprogs（本次 xfs_io 6.5.0）、e2fsprogs、util-linux、coreutils、awk、jq、hyperfine 1.19.0 和 Bash。跟踪还需要 tracefs、函数跟踪、系统调用事件和 kmem 事件。
+在两台 Fedora x86_64 虚拟机上运行。smb client 使用 Linux CIFS，smb server 运行 ksmbd。客户端使用 cifs-utils、xfsprogs（本次 xfs_io 6.5.0）、e2fsprogs、util-linux、coreutils、awk、jq、hyperfine 1.19.0 和 Bash。跟踪还需要 tracefs、函数跟踪、系统调用事件和 kmem 事件。
 
 把本目录下的 `*.sh` 复制到两台虚拟机都能读写的空工作目录。工作目录不能在被测共享上。两台虚拟机均以 root 进入这个目录，执行 `set -o pipefail`。所有路径和服务器地址均为本次环境的值，换环境时按实际情况修改。
 
@@ -33,7 +33,7 @@ done
 
 ## 2. 启动服务端
 
-在 qemu98 确认 ksmbd 未启动，`/usr/local/etc/ksmbd/ksmbd.conf` 中的可写共享 `[test]` 指向 `/tmp/s_test`。用 `lsblk -f` 确认已有测试卷的 UUID，保留卷上原有数据。两版必须复用同一卷和同一配置。
+在 smb server 确认 ksmbd 未启动，`/usr/local/etc/ksmbd/ksmbd.conf` 中的可写共享 `[test]` 指向 `/tmp/s_test`。用 `lsblk -f` 确认已有测试卷的 UUID，保留卷上原有数据。两版必须复用同一卷和同一配置。
 
 ```bash
 uuid=159fd87e-6ac3-4d44-b803-3345f43a6f15
@@ -50,7 +50,7 @@ echo
 
 ## 3. 准备稀疏文件并计时
 
-在 qemu99 确认 `/mnt` 空闲。使用 qemu98 的实际地址。密码通过 `mount.cifs` 支持的环境变量传递。
+在 smb client 确认 `/mnt` 空闲。使用 smb server 的实际地址。密码通过 `mount.cifs` 支持的环境变量传递。
 
 ```bash
 server=192.168.53.107
@@ -73,7 +73,7 @@ sha256sum "$f"
 cat /proc/fs/ksmbd/server > "$v.before"
 ```
 
-在 qemu99 运行以下命令。每版均按 `nounix`、`posix` 的顺序挂载，参数固定为 `username=root,vers=3.1.1,$mode,nohandlecache,closetimeo=0`。脚本核对实际挂载源、挂载选项和返回值，完成后卸载。
+在 smb client 运行以下命令。每版均按 `nounix`、`posix` 的顺序挂载，参数固定为 `username=root,vers=3.1.1,$mode,nohandlecache,closetimeo=0`。脚本核对实际挂载源、挂载选项和返回值，完成后卸载。
 
 ```bash
 bash client.sh "$server" "$v" bench 2>&1 | tee "$v-bench.log"
@@ -98,17 +98,17 @@ rmdir "$tmp"
 - `seek -d 0` 在本次 xfs_io 版本中先调用 `SEEK_DATA(0)` 找到 1 MiB，再从这里调用 `SEEK_HOLE` 找到 2 MiB。只打印 DATA 一行，第二次调用用系统调用跟踪核验。每轮为 37,500 对，包含 75,000 次 IOCTL 和文件属性重验。
 - `fiemap -n 8 0 3m` 要求显示完整范围。每轮 135,000 条命令应产生 135,000 次 IOCTL。这里的 8 是 xfs_io 参数。Linux CIFS 的 `smb3_fiemap()` 对每次 SMB 请求设置 1,024 个 16 字节范围的上限。
 - 命令文件和输出均放在客户端的 tmpfs。耗时包括 xfs_io 启动、只读打开、命令解析、SMB 往返及写出结果。生成输入、挂载、校验、读取统计和跟踪均在计时外。每轮用 `cmp` 比对完整输出，要求退出码为 0、IOCTL 数量准确、无失败、无重连、无额外 FLUSH。每轮必须超过 10 秒。若机器更快，应同时增加两版相应用例的次数，更新汇总脚本中的预期计数，重跑整组。
-- 在 qemu98 执行 `cat /proc/fs/ksmbd/server > "$v.after"`。这两个快照还包含挂载、文件检查、卸载等操作。每一轮的计数单独来自客户端 `/proc/fs/cifs/Stats` 的前后差值。
+- 在 smb server 执行 `cat /proc/fs/ksmbd/server > "$v.after"`。这两个快照还包含挂载、文件检查、卸载等操作。每一轮的计数单独来自客户端 `/proc/fs/cifs/Stats` 的前后差值。
 
 ## 4. 计时外抽查分配
 
-在 qemu99 运行下列命令。脚本会依次挂载两种模式。
+在 smb client 运行下列命令。脚本会依次挂载两种模式。
 
 ```bash
 bash client.sh "$server" "$v" trace 2>&1 | tee "$v-trace-client.log"
 ```
 
-看到 `READY` 后，在 qemu98 设置对应的 `mode=nounix` 或 `mode=posix`，执行以下命令。看到 `TRACING` 后在客户端按回车。客户端显示 `DONE` 后在服务端按回车，等服务端退出跟踪再在客户端按回车。第二种挂载重复一次。
+看到 `READY` 后，在 smb server 设置对应的 `mode=nounix` 或 `mode=posix`，执行以下命令。看到 `TRACING` 后在客户端按回车。客户端显示 `DONE` 后在服务端按回车，等服务端退出跟踪再在客户端按回车。第二种挂载重复一次。
 
 ```bash
 bash trace-server.sh | tee "$v-$mode-trace.log"
@@ -118,11 +118,11 @@ bash trace-server.sh | tee "$v-$mode-trace.log"
 
 两种挂载都完成后，在工作目录运行 `bash check-trace.sh "$v"`。它按线程核对范围查询的调用顺序和分配大小，同时核对客户端 10 对 seek 的偏移与返回值。
 
-再做一次只挂载和卸载的对照。在 qemu98 执行 `cat /proc/fs/ksmbd/server > "$v-ctrl.before"`，qemu99 执行 `bash control.sh "$server"`，qemu98 执行 `cat /proc/fs/ksmbd/server > "$v-ctrl.after"`。比较前后快照中的 `error` 和 `warning` 增量。
+再做一次只挂载和卸载的对照。在 smb server 执行 `cat /proc/fs/ksmbd/server > "$v-ctrl.before"`，smb client 执行 `bash control.sh "$server"`，smb server 执行 `cat /proc/fs/ksmbd/server > "$v-ctrl.after"`。比较前后快照中的 `error` 和 `warning` 增量。
 
 ## 5. 清理、切换版本和汇总
 
-qemu99 在目标版保留测试文件。父提交完成跟踪后才删除本次创建的文件和空目录。两版均检查已经卸载。
+smb client 在目标版保留测试文件。父提交完成跟踪后才删除本次创建的文件和空目录。两版均检查已经卸载。
 
 ```bash
 if [[ $v == parent ]]; then
@@ -132,7 +132,7 @@ unset PASSWD
 mountpoint /mnt
 ```
 
-qemu98 在两版都确认无客户端后停止服务并卸载测试盘。
+smb server 在两版都确认无客户端后停止服务并卸载测试盘。
 
 ```bash
 grep -Eq '^clients:[[:space:]]+0$' /proc/fs/ksmbd/server &&
