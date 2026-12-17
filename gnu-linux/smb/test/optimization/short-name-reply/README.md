@@ -1,8 +1,10 @@
 # 01 · 文件系统属性查询
 
+**Subject** `smb/server: use small compound replies for short name queries` · [补丁索引](../README.md)
+
 [复测步骤](methods.md) · [配置](case.conf) · [客户端](client.sh) · [服务端](server.sh) · [测试程序](query.c) · [汇总脚本](summarize.py) · [全部用例](../common/README.md)
 
-当前复测目标 `d9b7ad817dcd`，第一父提交 `b624dc8dfa9f`。每轮 N = 165,000 次。通过 CIFS_QUERY_INFO 发送文件系统类型 2、类 5、上限 64 的查询，校验 NTFS 及 20 字节结果。
+`case.conf` 中的复测目标 `d9b7ad817dcd`，第一父提交 `b624dc8dfa9f`。每轮 N = 165,000 次。通过 CIFS_QUERY_INFO 发送文件系统类型 2、类 5、上限 64 的查询，校验 NTFS 及 20 字节结果。
 
 ## 历史耗时
 

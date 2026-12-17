@@ -1,5 +1,7 @@
 # ksmbd 复合写请求耗时对比
 
+**Subject** `smb/server: bound compound reply space for writes` · [补丁索引](../README.md)
+
 ## libsmb2 直连对比（无 CIFS 挂载）
 
 **在相同的 `CREATE + WRITE + CLOSE` 负载下，`a385001c1ee8` 使非 POSIX 和 POSIX 两组的每轮中位耗时分别减少了 29.248 秒（55.42%）和 29.579 秒（55.97%）。** 两组都由 libsmb2 直接发送复合请求。这个结果衡量 ksmbd 处理复合写时的收益，不能直接用于估算普通 Linux CIFS 挂载写入的提速。

@@ -1,5 +1,7 @@
 # ksmbd 缩小复合请求中定长 QUERY_INFO 响应缓冲区的耗时对比
 
+**Subject** `smb/server: bound compound replies for fixed-size QUERY_INFO classes` · [补丁索引](../README.md)
+
 在本次两台 Fedora QEMU 虚拟机上，`c8bb12197583` 使 120,000 次定长复合查询的**中位耗时降低 53.44%～61.20%，每轮节省 18.352～22.274 秒**。四组中，目标版最慢的一轮都快于对应父版最快的一轮。
 
 [完整复测步骤](methods.md) · [客户端](client.sh) · [服务端](server.sh) · [逐轮数据](results/samples.tsv) · [hyperfine 数据](results/hyperfine.json) · [汇总表](results/summary.tsv) · [核验记录](results/verification.log)

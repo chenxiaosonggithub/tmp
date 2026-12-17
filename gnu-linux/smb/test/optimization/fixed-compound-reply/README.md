@@ -1,8 +1,10 @@
 # 04 · 双 FLUSH
 
+**Subject** `smb/server: reserve small buffers for fixed-size replies in compounds` · [补丁索引](../README.md)
+
 [复测步骤](methods.md) · [配置](case.conf) · [客户端](client.sh) · [服务端](server.sh) · [测试程序](compound.c) · [汇总脚本](summarize.py) · [全部用例](../common/README.md)
 
-当前复测目标 `75882bc1b086`，第一父提交 `b5c93791d361`。每轮 N = 105,000 次。对同一打开句柄发送两项 FLUSH，检查两个响应和 2 × N 次 Flushes。
+`case.conf` 中的复测目标 `75882bc1b086`，第一父提交 `b5c93791d361`。每轮 N = 105,000 次。对同一打开句柄发送两项 FLUSH，检查两个响应和 2 × N 次 Flushes。
 
 ## 历史耗时
 

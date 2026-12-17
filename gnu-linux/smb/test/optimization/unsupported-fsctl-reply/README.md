@@ -1,8 +1,10 @@
 # 05 · 不支持的 FSCTL
 
+**Subject** `smb/server: use small error replies for unsupported FSCTLs` · [补丁索引](../README.md)
+
 [复测步骤](methods.md) · [配置](case.conf) · [客户端](client.sh) · [服务端](server.sh) · [测试程序](query.c) · [汇总脚本](summarize.py) · [全部用例](../common/README.md)
 
-当前复测目标 `fe76f0050e3f`，第一父提交 `75882bc1b086`。每轮 N = 165,000 次。FSCTL_LMR_REQUEST_RESILIENCY，每次得到预期的 EOPNOTSUPP。测的是拒绝请求的开销。
+`case.conf` 中的复测目标 `fe76f0050e3f`，第一父提交 `75882bc1b086`。每轮 N = 165,000 次。FSCTL_LMR_REQUEST_RESILIENCY，每次得到预期的 EOPNOTSUPP。测的是拒绝请求的开销。
 
 ## 历史耗时
 

@@ -1,5 +1,7 @@
 # ksmbd 短读复合请求的 readlink 性能复测
 
+**Subject** `smb/server: bound compound reply space for short reads` · [补丁索引](../README.md)
+
 2026 年 12 月 15 日，使用两台 Fedora 40 x86_64 QEMU 虚拟机和 ksmbd 的 SMB 3.1.1 共享。先测目标提交 `e0964c7d23600af6985d19caa3aea9da7d8a0bde`，再测第一父提交 `14f4afdbeae87144c06668fa7b320c4df60df9d0`。下表只包含本次 40 个新样本。
 
 ## 正式结果

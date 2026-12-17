@@ -1,5 +1,7 @@
 # ksmbd 按 OutputBufferLength 分配扩展属性响应的耗时对比
 
+**Subject** `smb/server: bound extended attribute replies by OutputBufferLength` · [补丁索引](../README.md)
+
 在本次两台 Fedora QEMU 虚拟机上，`12a89e85663c` 让 `getfattr -R -d` 扫描目录树的**中位耗时降低 57.47%～59.48%，每轮节省 19.874～22.380 秒**。四组中，目标版最慢的一轮都快于对应父版最快的一轮。
 
 [复测步骤](methods.md) · [客户端](client.sh) · [服务端](server.sh) · [逐轮数据](results/samples.tsv) · [hyperfine 数据](results/hyperfine.json) · [汇总表](results/summary.tsv) · [核验记录](results/verification.log)

@@ -1,5 +1,7 @@
 # ksmbd 读取 SMB3 ACL 的耗时对比
 
+**Subject** `smb/server: use a small reply buffer for standalone security queries` · [补丁索引](../README.md)
+
 2026-12-15 · Fedora QEMU · SMB 3.1.1 · `39e8d2de5930` 对比 `4cc13d33ef90`
 
 在本次 65,536 次读取的批量测试中，优化后 small 的中位耗时降低 **57.67%（nounix）和 58.49%（posix）**，large 降低 **52.52%（nounix）和 53.95%（posix）**。40 次正式计时全部成功，范围为 10.997 至 37.713 秒。同一组内，优化后最慢的一次仍快于父提交最快的一次。

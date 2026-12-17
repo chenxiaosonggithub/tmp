@@ -1,8 +1,10 @@
 # 02 · 规范化名称查询
 
+**Subject** `smb/server: bound normalized name replies by OutputBufferLength` · [补丁索引](../README.md)
+
 [复测步骤](methods.md) · [配置](case.conf) · [客户端](client.sh) · [服务端](server.sh) · [测试程序](query.c) · [汇总脚本](summarize.py) · [全部用例](../common/README.md)
 
-当前复测目标 `46fbd4683f55`，第一父提交 `d9b7ad817dcd`。每轮 N = 160,000 次。类型 1、类 48、上限 128，核对规范化文件名和 UTF-16 长度。
+`case.conf` 中的复测目标 `46fbd4683f55`，第一父提交 `d9b7ad817dcd`。每轮 N = 160,000 次。类型 1、类 48、上限 128，核对规范化文件名和 UTF-16 长度。
 
 ## 历史耗时
 

@@ -1,5 +1,7 @@
 # ksmbd 目录遍历性能复测
 
+**Subject** `smb/server: size directory replies by the requested output length` · [补丁索引](../README.md)
+
 2026 年 12 月 15 日，KASAN 关闭。相对于第一父提交 `cd6a6303c644`，`df50c2ad9d0c` 在两种挂载方式下均缩短了遍历时间。小目录组的中位耗时下降 50.72% 和 52.65%，大目录组下降 24.68% 和 26.47%。
 
 ## 每批耗时中位数

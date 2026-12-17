@@ -1,8 +1,10 @@
 # 06 · 五项复合请求
 
+**Subject** `smb/server: size five-command compounds for reparse point queries` · [补丁索引](../README.md)
+
 [复测步骤](methods.md) · [配置](case.conf) · [客户端](client.sh) · [服务端](server.sh) · [测试程序](compound.c) · [汇总脚本](summarize.py) · [全部用例](../common/README.md)
 
-当前复测目标 `fb8a333898bd`，第一父提交 `fe76f0050e3f`。每轮 N = 180,000 次。一个包内发五项 FILE_BASIC_INFORMATION，检查所有响应及 5 × N 次查询。该用例隔离扫描上限，与重解析点五项链走同一分配分支。
+`case.conf` 中的复测目标 `fb8a333898bd`，第一父提交 `fe76f0050e3f`。每轮 N = 180,000 次。一个包内发五项 FILE_BASIC_INFORMATION，检查所有响应及 5 × N 次查询。该用例隔离扫描上限，与重解析点五项链走同一分配分支。
 
 ## 历史耗时
 

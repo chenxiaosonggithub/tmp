@@ -1,8 +1,10 @@
 # 07 · 不支持的 QUERY_INFO 类
 
+**Subject** `smb/server: shrink compound replies for unsupported QUERY_INFO classes` · [补丁索引](../README.md)
+
 [复测步骤](methods.md) · [配置](case.conf) · [客户端](client.sh) · [服务端](server.sh) · [测试程序](query.c) · [汇总脚本](summarize.py) · [全部用例](../common/README.md)
 
-当前复测目标 `68ebe7f1ca98`，第一父提交 `fb8a333898bd`。每轮 N = 150,000 次。以 64 字节上限请求类型 1、类 59。ksmbd 未实现该类，Linux 每次返回 EIO。只测此错误响应。
+`case.conf` 中的复测目标 `68ebe7f1ca98`，第一父提交 `fb8a333898bd`。每轮 N = 150,000 次。以 64 字节上限请求类型 1、类 59。ksmbd 未实现该类，Linux 每次返回 EIO。只测此错误响应。
 
 ## 历史耗时
 

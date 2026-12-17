@@ -1,8 +1,10 @@
 # 03 · 安全描述符查询
 
+**Subject** `smb/server: bound compound replies for security queries` · [补丁索引](../README.md)
+
 [复测步骤](methods.md) · [配置](case.conf) · [客户端](client.sh) · [服务端](server.sh) · [测试程序](query.c) · [汇总脚本](summarize.py) · [全部用例](../common/README.md)
 
-当前复测目标 `b5c93791d361`，第一父提交 `46fbd4683f55`。每轮 N = 155,000 次。类型 3，附加信息 7，输出上限 16 KiB，检查 owner、group、DACL 的偏移和返回字节。
+`case.conf` 中的复测目标 `b5c93791d361`，第一父提交 `46fbd4683f55`。每轮 N = 155,000 次。类型 3，附加信息 7，输出上限 16 KiB，检查 owner、group、DACL 的偏移和返回字节。
 
 ## 历史耗时
 

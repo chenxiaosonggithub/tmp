@@ -1,5 +1,7 @@
 # ksmbd 按 MaxOutputResponse 分配 IOCTL 响应的耗时对比
 
+**Subject** `smb/server: bound variable IOCTL replies by MaxOutputResponse` · [补丁索引](../README.md)
+
 在本次两台 Fedora QEMU 虚拟机上，`db3927af43fd` 使 **SEEK_DATA 和 SEEK_HOLE 成对查询的中位耗时降低约 32%，FIEMAP 降低 52%～56%**。两种 SMB 3.1.1 挂载下，每组目标版最慢的一轮都快于对应父版最快的一轮。
 
 [完整 Shell 步骤](methods.md) · [客户端脚本](client.sh) · [逐轮数据](results/samples.tsv) · [hyperfine 原始数据](results/hyperfine.json) · [汇总表](results/summary.tsv) · [构建和计数核验](results/verification.log)
