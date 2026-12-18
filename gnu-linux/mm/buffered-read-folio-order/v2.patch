@@ -1,0 +1,127 @@
+From 004fd5ef8dbfb35a9e9263e52058b059a1798f89 Mon Sep 17 00:00:00 2001
+From: ChenXiaoSong <chenxiaosong@kylinos.cn>
+Date: Wed, 16 Dec 2026 17:16:39 +0800
+Subject: [PATCH] mm/readahead: size initial folios for buffered reads
+
+A large buffered read can fill most of a file in the first readahead
+window. Starting every such window at order zero leaves little room
+for asynchronous readahead to increase the folio size. With 4 KiB pages
+and 8 MiB readahead, reading a cold 4 MiB file in 1 MiB chunks allocates
+512 order-zero folios followed by 128 order-two folios.
+
+Have filemap_get_pages() pass a preferred order based on the remaining
+read length. Some callers of page_cache_sync_ra() pass a speculative
+window size, so keep their default at zero. Cap the initial order at
+PAGE_ALLOC_COSTLY_ORDER until there is evidence of sequential access.
+Larger folios can reduce per-folio work at the cost of needing more
+contiguous memory and coarser reclaim granularity.
+
+Use the readahead marker as an allocation boundary within the window.
+This lets a read ending inside a naturally aligned folio keep large
+folios elsewhere without triggering the next window too early. Keep
+the mapping limits and the existing fallback for allocation failures.
+
+OpenAI Codex generated the implementation, changelog and tests for a
+request to optimize large buffered reads and compare them on ext4.
+
+Link: https://lore.kernel.org/linux-mm/12a74640-753a-4116-90f9-42ec0337f751@arm.com/
+---
+ mm/filemap.c   |  3 ++-
+ mm/internal.h  |  2 ++
+ mm/readahead.c | 24 +++++++++++++++++++-----
+ 3 files changed, 23 insertions(+), 6 deletions(-)
+
+diff --git a/mm/filemap.c b/mm/filemap.c
+index 5895c9a7bd4c..d2aaa8d0c24d 100644
+--- a/mm/filemap.c
++++ b/mm/filemap.c
+@@ -2740,7 +2740,8 @@ static int filemap_get_pages(struct kiocb *iocb, size_t count,
+ 			flags = memalloc_noio_save();
+ 		if (iocb->ki_flags & IOCB_DONTCACHE)
+ 			ractl.dropbehind = 1;
+-		page_cache_sync_ra(&ractl, last_index - index);
++		page_cache_sync_ra_order(&ractl, last_index - index,
++					 filemap_get_order(count));
+ 		if (iocb->ki_flags & IOCB_NOWAIT)
+ 			memalloc_noio_restore(flags);
+ 		filemap_get_read_batch(mapping, index, last_index - 1, fbatch);
+diff --git a/mm/internal.h b/mm/internal.h
+index 7f360bb2b6ab..506e87d4cd4a 100644
+--- a/mm/internal.h
++++ b/mm/internal.h
+@@ -619,6 +619,8 @@ int folio_unmap_invalidate(struct address_space *mapping, struct folio *folio,
+ 			   gfp_t gfp);
+ 
+ void page_cache_ra_order(struct readahead_control *, struct file_ra_state *);
++void page_cache_sync_ra_order(struct readahead_control *ractl,
++			      unsigned long req_count, unsigned int order);
+ void force_page_cache_ra(struct readahead_control *, unsigned long nr);
+ static inline void force_page_cache_readahead(struct address_space *mapping,
+ 		struct file *file, pgoff_t index, unsigned long nr_to_read)
+diff --git a/mm/readahead.c b/mm/readahead.c
+index 6e5563290287..c8c42c12c61b 100644
+--- a/mm/readahead.c
++++ b/mm/readahead.c
+@@ -525,12 +525,18 @@ void page_cache_ra_order(struct readahead_control *ractl,
+ 
+ 	while (index <= limit) {
+ 		unsigned int order = new_order;
++		pgoff_t end = limit;
+ 
+ 		/* Align with smaller pages if needed */
+ 		if (index & ((1UL << order) - 1))
+ 			order = __ffs(index);
+-		/* Don't allocate pages past EOF */
+-		while (order > min_order && index + (1UL << order) - 1 > limit)
++		/*
++		 * Keep the first async page out of the preceding folio.
++		 * Otherwise reading that folio starts the next window early.
++		 */
++		if (index < mark && mark <= limit)
++			end = mark - 1;
++		while (order > min_order && index + (1UL << order) - 1 > end)
+ 			order--;
+ 		err = ra_alloc_folio(ractl, index, mark, order, gfp);
+ 		if (err)
+@@ -574,8 +580,8 @@ static unsigned long ractl_max_pages(struct readahead_control *ractl,
+ 	return max_pages;
+ }
+ 
+-void page_cache_sync_ra(struct readahead_control *ractl,
+-		unsigned long req_count)
++void page_cache_sync_ra_order(struct readahead_control *ractl,
++			      unsigned long req_count, unsigned int order)
+ {
+ 	pgoff_t index = readahead_index(ractl);
+ 	bool do_forced_ra = ractl->file && (ractl->file->f_mode & FMODE_RANDOM);
+@@ -615,6 +621,8 @@ void page_cache_sync_ra(struct readahead_control *ractl,
+ 		ra->size = get_init_ra_size(req_count, max_pages);
+ 		ra->async_size = ra->size > req_count ? ra->size - req_count :
+ 							ra->size >> 1;
++		/* Avoid costly allocations until we see sequential access. */
++		ra->order = min(order, PAGE_ALLOC_COSTLY_ORDER);
+ 		goto readit;
+ 	}
+ 
+@@ -643,11 +651,17 @@ void page_cache_sync_ra(struct readahead_control *ractl,
+ 	ra->start = index;
+ 	ra->size = min(contig_count + req_count, max_pages);
+ 	ra->async_size = 1;
+-readit:
+ 	ra->order = 0;
++readit:
+ 	ractl->_index = ra->start;
+ 	page_cache_ra_order(ractl, ra);
+ }
++
++void page_cache_sync_ra(struct readahead_control *ractl,
++			unsigned long req_count)
++{
++	page_cache_sync_ra_order(ractl, req_count, 0);
++}
+ EXPORT_SYMBOL_GPL(page_cache_sync_ra);
+ 
+ void page_cache_async_ra(struct readahead_control *ractl,
+-- 
+2.53.0
+
