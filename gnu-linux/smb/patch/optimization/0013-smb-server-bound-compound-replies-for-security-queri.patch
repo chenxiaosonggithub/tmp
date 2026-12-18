@@ -1,7 +1,7 @@
-From f697b710a183756622f5251c3c832176dd828b47 Mon Sep 17 00:00:00 2001
+From ff87e79453b45538f009155bb95b92719f86e240 Mon Sep 17 00:00:00 2001
 From: ChenXiaoSong <chenxiaosong@kylinos.cn>
 Date: Thu, 17 Dec 2026 01:12:07 +0800
-Subject: [PATCH 12/16] smb/server: bound compound replies for security queries
+Subject: [PATCH 13/17] smb/server: bound compound replies for security queries
 
 Memory Savings:
 
@@ -41,10 +41,10 @@ Signed-off-by: ChenXiaoSong <chenxiaosong@kylinos.cn>
  1 file changed, 12 insertions(+)
 
 diff --git a/fs/smb/server/smb2pdu.c b/fs/smb/server/smb2pdu.c
-index 7f989a5ca9cc..9d3ae8a40ce7 100644
+index 641e51d57417..143491fa377f 100644
 --- a/fs/smb/server/smb2pdu.c
 +++ b/fs/smb/server/smb2pdu.c
-@@ -1044,6 +1044,18 @@ static size_t smb2_query_info_rsp_bound(const struct smb_version_values *vals,
+@@ -1045,6 +1045,18 @@ static size_t smb2_query_info_rsp_bound(const struct smb_version_values *vals,
  	size_t path_len = PATH_MAX * sizeof(__le16);
  	size_t min_payload = MAX_CIFS_SMALL_BUFFER_SIZE - sizeof(__be32);
  

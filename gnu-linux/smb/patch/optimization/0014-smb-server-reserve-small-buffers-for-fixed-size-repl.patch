@@ -1,7 +1,7 @@
-From 4dfff2f42f8a9303ec0d5388ed3270e18c1da99e Mon Sep 17 00:00:00 2001
+From 9950ba1d93f0295f28fd90f5685f3bcc3372513b Mon Sep 17 00:00:00 2001
 From: ChenXiaoSong <chenxiaosong@kylinos.cn>
 Date: Thu, 17 Dec 2026 01:12:32 +0800
-Subject: [PATCH 13/16] smb/server: reserve small buffers for fixed-size
+Subject: [PATCH 14/17] smb/server: reserve small buffers for fixed-size
  replies in compounds
 
 Memory Savings:
@@ -40,10 +40,10 @@ Signed-off-by: ChenXiaoSong <chenxiaosong@kylinos.cn>
  1 file changed, 22 insertions(+)
 
 diff --git a/fs/smb/server/smb2pdu.c b/fs/smb/server/smb2pdu.c
-index 9d3ae8a40ce7..f01f4a6650eb 100644
+index 143491fa377f..0de7b5ff156b 100644
 --- a/fs/smb/server/smb2pdu.c
 +++ b/fs/smb/server/smb2pdu.c
-@@ -1122,9 +1122,31 @@ static size_t smb2_rsp_bound(const struct smb_version_values *vals,
+@@ -1126,9 +1126,31 @@ static size_t smb2_rsp_bound(const struct smb_version_values *vals,
  	size_t bound;
  
  	switch (hdr->Command) {

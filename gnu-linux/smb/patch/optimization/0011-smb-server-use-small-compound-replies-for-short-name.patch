@@ -1,7 +1,7 @@
-From c3d6ab408cb2b8b2f67f577439eed53d65fe2141 Mon Sep 17 00:00:00 2001
+From 8183fa12fa0dcaee3809edb9acf9f452e01c95c3 Mon Sep 17 00:00:00 2001
 From: ChenXiaoSong <chenxiaosong@kylinos.cn>
 Date: Thu, 17 Dec 2026 01:08:53 +0800
-Subject: [PATCH 10/16] smb/server: use small compound replies for short name
+Subject: [PATCH 11/17] smb/server: use small compound replies for short name
  queries
 
 Memory Savings:
@@ -41,10 +41,10 @@ Signed-off-by: ChenXiaoSong <chenxiaosong@kylinos.cn>
  1 file changed, 3 insertions(+)
 
 diff --git a/fs/smb/server/smb2pdu.c b/fs/smb/server/smb2pdu.c
-index 2ff229a19c41..b6d71ef73782 100644
+index cc3344460c69..0a6b95f994ff 100644
 --- a/fs/smb/server/smb2pdu.c
 +++ b/fs/smb/server/smb2pdu.c
-@@ -1046,6 +1046,8 @@ static size_t smb2_query_info_rsp_bound(const struct smb_version_values *vals,
+@@ -1047,6 +1047,8 @@ static size_t smb2_query_info_rsp_bound(const struct smb_version_values *vals,
  
  	if (req->InfoType == SMB2_O_INFO_FILESYSTEM) {
  		switch (req->FileInfoClass) {
@@ -53,7 +53,7 @@ index 2ff229a19c41..b6d71ef73782 100644
  		case FS_DEVICE_INFORMATION:
  		case FS_SIZE_INFORMATION:
  		case FS_FULL_SIZE_INFORMATION:
-@@ -1065,6 +1067,7 @@ static size_t smb2_query_info_rsp_bound(const struct smb_version_values *vals,
+@@ -1066,6 +1068,7 @@ static size_t smb2_query_info_rsp_bound(const struct smb_version_values *vals,
  	case FILE_BASIC_INFORMATION:
  	case FILE_STANDARD_INFORMATION:
  	case FILE_ALIGNMENT_INFORMATION:

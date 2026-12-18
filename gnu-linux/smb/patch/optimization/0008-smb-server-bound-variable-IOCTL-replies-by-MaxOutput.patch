@@ -1,7 +1,7 @@
-From e8658a883503b562b402ed2a7282bbb1bd82e296 Mon Sep 17 00:00:00 2001
+From 17af93fa9e7464db85dace1f436568249197082f Mon Sep 17 00:00:00 2001
 From: ChenXiaoSong <chenxiaosong@kylinos.cn>
 Date: Sat, 12 Dec 2026 20:48:09 +0800
-Subject: [PATCH 07/16] smb/server: bound variable IOCTL replies by
+Subject: [PATCH 08/17] smb/server: bound variable IOCTL replies by
  MaxOutputResponse
 
 Memory Savings:
@@ -52,7 +52,7 @@ Signed-off-by: ChenXiaoSong <chenxiaosong@kylinos.cn>
  1 file changed, 33 insertions(+), 17 deletions(-)
 
 diff --git a/fs/smb/server/smb2pdu.c b/fs/smb/server/smb2pdu.c
-index ae07ff7bfac0..e7d243825040 100644
+index 9b71b882ed2e..61d15fb07186 100644
 --- a/fs/smb/server/smb2pdu.c
 +++ b/fs/smb/server/smb2pdu.c
 @@ -1004,6 +1004,37 @@ static void smb2_update_lock_sequence(struct ksmbd_work *work,
@@ -91,9 +91,9 @@ index ae07ff7bfac0..e7d243825040 100644
 +}
 +
  /* Return the reply bound without the RFC1002 prefix, or 0 if unknown. */
- static size_t smb2_query_info_rsp_bound(u8 info_type, u8 file_info_class)
- {
-@@ -1070,23 +1101,8 @@ static size_t smb2_rsp_bound(const struct smb_version_values *vals,
+ static size_t smb2_query_info_rsp_bound(const struct smb_version_values *vals,
+ 					const struct smb2_query_info_req *req,
+@@ -1082,23 +1113,8 @@ static size_t smb2_rsp_bound(const struct smb_version_values *vals,
  		*req_size = sizeof(*req);
  		if (len < *req_size)
  			return 0;

@@ -1,7 +1,7 @@
-From 4ff195ae9799323f031bfa6a418d7cd0dcfe3f18 Mon Sep 17 00:00:00 2001
+From 875c53fa740f2703404d41d370f028215fb91d77 Mon Sep 17 00:00:00 2001
 From: ChenXiaoSong <chenxiaosong@kylinos.cn>
 Date: Thu, 17 Dec 2026 01:12:54 +0800
-Subject: [PATCH 14/16] smb/server: use small error replies for unsupported
+Subject: [PATCH 15/17] smb/server: use small error replies for unsupported
  FSCTLs
 
 Memory Savings:
@@ -44,7 +44,7 @@ Signed-off-by: ChenXiaoSong <chenxiaosong@kylinos.cn>
  1 file changed, 8 insertions(+)
 
 diff --git a/fs/smb/server/smb2pdu.c b/fs/smb/server/smb2pdu.c
-index f01f4a6650eb..3f76a6c06437 100644
+index 0de7b5ff156b..303f2f27f34b 100644
 --- a/fs/smb/server/smb2pdu.c
 +++ b/fs/smb/server/smb2pdu.c
 @@ -1010,6 +1010,14 @@ static size_t smb2_ioctl_rsp_bound(const struct smb_version_values *vals,

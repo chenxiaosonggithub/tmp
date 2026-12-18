@@ -1,7 +1,7 @@
-From 83aab02d23c1837aca5306d803d607b476551fcb Mon Sep 17 00:00:00 2001
+From 4a57e97847e3017311113f4ff74536cd4fa4aea5 Mon Sep 17 00:00:00 2001
 From: ChenXiaoSong <chenxiaosong@kylinos.cn>
 Date: Sun, 13 Dec 2026 07:15:10 +0000
-Subject: [PATCH 05/16] smb/server: bound compound reply space for short reads
+Subject: [PATCH 06/17] smb/server: bound compound reply space for short reads
 
 Memory Savings:
 
@@ -45,10 +45,10 @@ Signed-off-by: ChenXiaoSong <chenxiaosong@kylinos.cn>
  1 file changed, 11 insertions(+)
 
 diff --git a/fs/smb/server/smb2pdu.c b/fs/smb/server/smb2pdu.c
-index 965fd2a116cb..c51c55c3b129 100644
+index 21908a894331..52ba347e1880 100644
 --- a/fs/smb/server/smb2pdu.c
 +++ b/fs/smb/server/smb2pdu.c
-@@ -1050,6 +1050,17 @@ static size_t smb2_rsp_bound(const struct smb_version_values *vals,
+@@ -1062,6 +1062,17 @@ static size_t smb2_rsp_bound(const struct smb_version_values *vals,
  	case SMB2_CLOSE:
  		*req_size = sizeof(struct smb2_close_req);
  		break;

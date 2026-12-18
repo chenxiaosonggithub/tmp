@@ -1,7 +1,7 @@
 From 27a79de2f1e08ee7ad55a51d0886059d41d9ecca Mon Sep 17 00:00:00 2001
 From: ChenXiaoSong <chenxiaosong@kylinos.cn>
 Date: Sun, 13 Dec 2026 05:10:24 +0000
-Subject: [PATCH 02/16] smb/server: use a small reply buffer for standalone
+Subject: [PATCH 02/17] smb/server: use a small reply buffer for standalone
  security queries
 
 Memory Savings:

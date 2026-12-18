@@ -1,7 +1,7 @@
-From 0f179a16ec8b550ccc2ae889318e7d08f337e061 Mon Sep 17 00:00:00 2001
+From b5b90b07ee5adde4e3cb37e07170232d114f1951 Mon Sep 17 00:00:00 2001
 From: ChenXiaoSong <chenxiaosong@kylinos.cn>
 Date: Thu, 17 Dec 2026 01:24:42 +0800
-Subject: [PATCH 16/16] smb/server: shrink compound replies for unsupported
+Subject: [PATCH 17/17] smb/server: shrink compound replies for unsupported
  QUERY_INFO classes
 
 Memory Savings:
@@ -41,7 +41,7 @@ Signed-off-by: ChenXiaoSong <chenxiaosong@kylinos.cn>
  1 file changed, 6 insertions(+), 32 deletions(-)
 
 diff --git a/fs/smb/server/smb2pdu.c b/fs/smb/server/smb2pdu.c
-index 284e6fb6594e..f03cd7282395 100644
+index df1ae45155ee..3a52f00b1d40 100644
 --- a/fs/smb/server/smb2pdu.c
 +++ b/fs/smb/server/smb2pdu.c
 @@ -1043,7 +1043,7 @@ static size_t smb2_ioctl_rsp_bound(const struct smb_version_values *vals,
@@ -53,7 +53,7 @@ index 284e6fb6594e..f03cd7282395 100644
  static size_t smb2_query_info_rsp_bound(const struct smb_version_values *vals,
  					const struct smb2_query_info_req *req,
  					bool compound)
-@@ -1064,38 +1064,11 @@ static size_t smb2_query_info_rsp_bound(const struct smb_version_values *vals,
+@@ -1065,38 +1065,11 @@ static size_t smb2_query_info_rsp_bound(const struct smb_version_values *vals,
  		return hdr_len + min_t(size_t, sd_len, le32_to_cpu(req->OutputBufferLength));
  	}
  
@@ -94,7 +94,7 @@ index 284e6fb6594e..f03cd7282395 100644
  	case FILE_ALL_INFORMATION:
  		/* The entire pathname is converted before checking the limit. */
  		return hdr_len + offsetof(struct smb2_file_all_info, FileName) + path_len;
-@@ -1113,7 +1086,8 @@ static size_t smb2_query_info_rsp_bound(const struct smb_version_values *vals,
+@@ -1116,7 +1089,8 @@ static size_t smb2_query_info_rsp_bound(const struct smb_version_values *vals,
  		return hdr_len + min(le32_to_cpu(req->OutputBufferLength),
  				     vals->max_trans_size);
  	default:
@@ -104,10 +104,10 @@ index 284e6fb6594e..f03cd7282395 100644
  	}
  }
  
-@@ -1201,7 +1175,7 @@ static size_t smb2_rsp_bound(const struct smb_version_values *vals,
+@@ -1206,7 +1180,7 @@ static size_t smb2_rsp_bound(const struct smb_version_values *vals,
  		if (len < *req_size)
- 			return 0;
- 		bound = smb2_query_info_rsp_bound(vals, req, true);
+ 			return compound ? 0 : min_payload;
+ 		bound = smb2_query_info_rsp_bound(vals, req, compound);
 -		return bound ? max(min_payload, bound) : 0;
 +		return max(min_payload, bound);
  	}
