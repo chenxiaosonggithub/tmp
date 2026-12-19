@@ -1,8 +1,8 @@
 From 5264e9c1e251f5e06b48bd1db41c471c85959fac Mon Sep 17 00:00:00 2001
 From: ChenXiaoSong <chenxiaosong@kylinos.cn>
 Date: Sun, 13 Dec 2026 06:31:44 +0000
-Subject: [PATCH 03/17] smb/server: use small reply buffers for fixed-size
- FSCTLs
+Subject: [RFC PATCH v2 03/17] smb/server: use small reply buffers for
+ fixed-size FSCTLs
 
 Memory Savings:
 

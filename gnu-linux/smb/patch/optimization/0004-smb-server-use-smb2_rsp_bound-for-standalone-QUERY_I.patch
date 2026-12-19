@@ -1,7 +1,7 @@
-From 40f4531b39f2be4ca29ce12ec91aecc0913b5b56 Mon Sep 17 00:00:00 2001
+From bc808c696b55db2e1caa20cd3cdc50a2f7746a69 Mon Sep 17 00:00:00 2001
 From: ChenXiaoSong <chenxiaosong@kylinos.cn>
 Date: Sun, 13 Dec 2026 06:45:13 +0000
-Subject: [PATCH 04/17] smb/server: use smb2_rsp_bound() for standalone
+Subject: [RFC PATCH v2 04/17] smb/server: use smb2_rsp_bound() for standalone
  QUERY_INFO requests
 
 smb2_allocate_rsp_buf() sets the reply buffer size for standalone
@@ -13,6 +13,7 @@ one path and miss the other.
 
 No functional change.
 
+Suggested-by: Namjae Jeon <linkinjeon@kernel.org>
 Signed-off-by: ChenXiaoSong <chenxiaosong@kylinos.cn>
 ---
  fs/smb/server/smb2pdu.c | 86 +++++++++++++++++------------------------

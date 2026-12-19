@@ -1,7 +1,7 @@
-From caddd13954113b665a5bee2df5a5787822827afe Mon Sep 17 00:00:00 2001
+From ae7c472f6a906386328a644b17ff410b49fd3d12 Mon Sep 17 00:00:00 2001
 From: ChenXiaoSong <chenxiaosong@kylinos.cn>
 Date: Thu, 17 Dec 2026 01:12:32 +0800
-Subject: [PATCH 14/17] smb/server: reserve small buffers for fixed-size
+Subject: [RFC PATCH v2 14/17] smb/server: reserve small buffers for fixed-size
  replies in compounds
 
 Memory Savings:

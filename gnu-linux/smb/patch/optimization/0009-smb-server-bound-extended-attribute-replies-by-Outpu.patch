@@ -1,7 +1,7 @@
-From e19b2b31bc055dbadd594e47e8803c8c8cab11f2 Mon Sep 17 00:00:00 2001
+From c77df9bcbbffff749219f064f051721781489e0d Mon Sep 17 00:00:00 2001
 From: ChenXiaoSong <chenxiaosong@kylinos.cn>
 Date: Sat, 12 Dec 2026 20:49:04 +0800
-Subject: [PATCH 09/17] smb/server: bound extended attribute replies by
+Subject: [RFC PATCH v2 09/17] smb/server: bound extended attribute replies by
  OutputBufferLength
 
 Memory Savings:

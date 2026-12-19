@@ -1,8 +1,8 @@
-From fd22359be93e27e363593f28dd46c5e3dc198276 Mon Sep 17 00:00:00 2001
+From b0afe590d51c74eca0c78440948bc418c40b2232 Mon Sep 17 00:00:00 2001
 From: ChenXiaoSong <chenxiaosong@kylinos.cn>
 Date: Thu, 17 Dec 2026 01:12:54 +0800
-Subject: [PATCH 15/17] smb/server: use small error replies for unsupported
- FSCTLs
+Subject: [RFC PATCH v2 15/17] smb/server: use small error replies for
+ unsupported FSCTLs
 
 Memory Savings:
 

@@ -1,7 +1,7 @@
-From a842426e7138ead56b426e644aac91c9df537f2a Mon Sep 17 00:00:00 2001
+From ee1aadef20a3390935b418313f52c6acda0d2100 Mon Sep 17 00:00:00 2001
 From: ChenXiaoSong <chenxiaosong@kylinos.cn>
 Date: Thu, 17 Dec 2026 01:11:38 +0800
-Subject: [PATCH 12/17] smb/server: bound normalized name replies by
+Subject: [RFC PATCH v2 12/17] smb/server: bound normalized name replies by
  OutputBufferLength
 
 Memory Savings:

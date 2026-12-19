@@ -1,7 +1,8 @@
-From cc075a0cdc031662a9d916550543be595283d1f0 Mon Sep 17 00:00:00 2001
+From 8f613833c3f8e603c87cd4716845f35a65678678 Mon Sep 17 00:00:00 2001
 From: ChenXiaoSong <chenxiaosong@kylinos.cn>
 Date: Sun, 13 Dec 2026 07:15:10 +0000
-Subject: [PATCH 06/17] smb/server: bound compound reply space for short reads
+Subject: [RFC PATCH v2 06/17] smb/server: bound compound reply space for short
+ reads
 
 Memory Savings:
 
