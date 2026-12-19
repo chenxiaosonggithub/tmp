@@ -1,0 +1,125 @@
+From efbf1cac6a6dc07e0f49984b3f15b65301f03aef Mon Sep 17 00:00:00 2001
+From: ChenXiaoSong <chenxiaosong@kylinos.cn>
+Date: Sat, 19 Dec 2026 19:39:20 +0800
+Subject: [PATCH 1/2] smb/server: match literal suffixes directly in directory
+ searches
+
+For a pattern such as "*.pdf", match_pattern() retries the literal
+part at successive offsets in every directory entry. Only the last
+four bytes can match that suffix.
+
+Identify a single leading '*' followed by a literal suffix once per
+QUERY_DIRECTORY request. Reject shorter names and compare just the
+trailing bytes with strncasecmp(). This keeps the byte-wise case
+folding of match_pattern() and works with non-NUL-terminated names.
+Keep using match_pattern() for a bare '*' and other patterns.
+
+With 20,000 files, "*.pdf" returns 200 entries on one page. A bare
+'*' returns 20,002 entries including the dot entries over 57 pages.
+The small slowdown for '*' in the first CPU-pinned run did not
+recur in the longer series or with default scheduling.
+
+The suffix length fits in existing padding on x86-64. The response
+buffer sizes below are unchanged for a 64 KiB output limit.
+
+Memory Savings:
+
+  Request                           Before (B)  After (B)  Reduction
+  QUERY_DIRECTORY                       65,612     65,612      0.00%
+  CREATE + QUERY_DIRECTORY + CLOSE      66,628     66,628      0.00%
+
+Key Test Steps:
+
+  # Server (ksmbd exports /tmp/s_test as "test")
+  # Use tmpfs or a warm ext4 directory on a RAM-backed loop device.
+  python: d = Path("/tmp/s_test/mf-bench")
+          d.mkdir()
+          for i in range(20000):
+              ext = ("jpg", "csv", "xlsx", "txt")[i % 4]
+              if i % 100 == 0:
+                  ext = "PDF" if i % 200 else "pdf"
+              name = f"project-{i%47:02d}-2026-12-{1+i%28:02d}-"
+              (d / f"{name}report-revision-{i:06d}.{ext}").touch()
+
+  # Client (libsmb2, one connection per batch)
+  # Each scan opens mf-bench, queries until NO_MORE_FILES and closes.
+  C program: smb2_set_version(ctx, SMB2_VERSION_0311);
+             smb2_connect_share(ctx, server, "test", "root");
+             o.name = "mf-bench";
+             o.create_options = SMB2_FILE_DIRECTORY_FILE;
+             o.desired_access = SMB2_GENERIC_READ;
+             o.create_disposition = SMB2_FILE_OPEN;
+             wait_for(smb2_cmd_create_async(ctx, &o, result,
+                                            (void *)OPEN));
+             q.file_information_class =
+                     SMB2_FILE_ID_FULL_DIRECTORY_INFORMATION;
+             q.name = pattern;  /* "*" or "*.pdf" */
+             q.output_buffer_length = 65536;
+             memcpy(q.file_id, fid, sizeof(fid));
+             wait_for(smb2_cmd_query_directory_async(ctx, &q,
+                                                     result,
+                                                     (void *)QUERY));
+             memcpy(c.file_id, fid, sizeof(fid));
+             wait_for(smb2_cmd_close_async(ctx, &c, result,
+                                           (void *)CLOSE));
+
+  # Median seconds per batch of hot scans, with balanced run order.
+  # Both pin runs use vCPU 2 for the client and server TCP thread.
+  # For '*' on tmpfs the paired geometric mean scan rate changed by
+  # +2.07% (95% CI -2.18% to +6.51%) over 28 pairs.
+
+Test Results (two 4-vCPU VMs):
+
+  Mode           Pattern Pairs  Scans  Before (s)  After (s)  Reduction
+  tmpfs          *          28    120       5.552      5.430      2.19%
+  ext4           *          12    120       6.072      6.027      0.75%
+  tmpfs pin 1    *          16     80       3.758      3.833     -1.98%
+  tmpfs pin 2    *          32     80       3.861      3.684      4.59%
+  tmpfs          *.pdf       8    250       1.526      1.056     30.81%
+  ext4           *.pdf       8    250       1.568      1.154     26.44%
+---
+ fs/smb/server/smb2pdu.c | 13 ++++++++++++-
+ 1 file changed, 12 insertions(+), 1 deletion(-)
+
+diff --git a/fs/smb/server/smb2pdu.c b/fs/smb/server/smb2pdu.c
+index 3a52f00b1d40..bcbbedb54240 100644
+--- a/fs/smb/server/smb2pdu.c
++++ b/fs/smb/server/smb2pdu.c
+@@ -6810,6 +6810,7 @@ struct smb2_query_dir_private {
+ 
+ 	struct ksmbd_dir_info	*d_info;
+ 	int			info_level;
++	int			suffix_len;
+ };
+ 
+ static int process_query_dir_entries(struct smb2_query_dir_private *priv)
+@@ -7067,8 +7068,15 @@ static bool __query_dir(struct dir_context *ctx, const char *name, int namlen,
+ 	if (ksmbd_share_veto_filename_len(priv->work->tcon->share_conf, name,
+ 					  namlen))
+ 		return true;
+-	if (!match_pattern(name, namlen, priv->search_pattern))
++	if (priv->suffix_len) {
++		int len = priv->suffix_len;
++
++		if (namlen < len ||
++		    strncasecmp(name + (namlen - len), priv->search_pattern + 1, len))
++			return true;
++	} else if (!match_pattern(name, namlen, priv->search_pattern)) {
+ 		return true;
++	}
+ 
+ 	d_info->name		= name;
+ 	d_info->name_len	= namlen;
+@@ -7256,6 +7264,9 @@ int smb2_query_dir(struct ksmbd_work *work)
+ 	query_dir_private.dir_fp		= dir_fp;
+ 	query_dir_private.d_info		= &d_info;
+ 	query_dir_private.info_level		= req->FileInformationClass;
++	/* A single leading '*' anchors the literal suffix at the end. */
++	if (srch_ptr[0] == '*' && !strpbrk(srch_ptr + 1, "*?"))
++		query_dir_private.suffix_len = strlen(srch_ptr + 1);
+ 	dir_fp->readdir_data.private		= &query_dir_private;
+ 	set_ctx_actor(&dir_fp->readdir_data.ctx, __query_dir);
+ again:
+-- 
+2.56.1
+
