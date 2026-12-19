@@ -1,5 +1,27 @@
 # 05 · 不支持的 FSCTL
 
+## 本轮复测 · `fd22359be93e` 对比第一父提交 `caddd1395411`
+
+先测目标，再测父提交。每种模式预热后各测 5 轮，最短一轮 13.245 秒。表中为每轮耗时中位数，节省和降幅按未舍入值计算。
+
+| 负载 | 模式 | 每轮次数 | 父版 (s) | 目标 (s) | 节省 (s) | 降幅 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 不支持的 FSCTL | nounix | 150,000 | 42.837 | 15.079 | 27.758 | 64.80% |
+| 不支持的 FSCTL | posix | 150,000 | 42.450 | 13.829 | 28.621 | 67.42% |
+
+计时结束后单独跟踪主响应缓冲区的申请量。两种模式下的字节数和降幅都与提交说明一致。
+
+| 请求 | 父版 (B) | 目标 (B) | 降幅 |
+| --- | ---: | ---: | ---: |
+| CREATE + IOCTL + CLOSE | 4,194,756 | 1,468 | 99.97% |
+| IOCTL | 4,194,752 | 448 | 99.99% |
+
+[总报告](../retest/report.md#p14) · [复测步骤](../retest/README.md) · [计时原始记录](../retest/results/14-timing.zip) · [调试原始记录](../retest/results/14-memory.zip)
+
+---
+
+以下为历史记录及原有复测步骤。
+
 **Subject** `smb/server: use small error replies for unsupported FSCTLs` · [补丁索引](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/README.md)
 
 [复测步骤](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/unsupported-fsctl-reply/methods.md) · [配置](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/unsupported-fsctl-reply/case.conf) · [客户端](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/unsupported-fsctl-reply/client.sh) · [服务端](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/unsupported-fsctl-reply/server.sh) · [测试程序](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/unsupported-fsctl-reply/query.c) · [汇总脚本](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/unsupported-fsctl-reply/summarize.py) · [全部用例](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/common/README.md)

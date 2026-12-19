@@ -3,6 +3,8 @@
 # Run inside the log directory. Validate all groups before publishing tables.
 set -euo pipefail
 export LC_ALL=C
+rounds=${SMB_ROUNDS-10}
+[[ $rounds == 5 || $rounds == 10 ]]
 tmp=$(mktemp -d)
 trap 'rm -f "$tmp"/{samples,summary}; rmdir "$tmp"' EXIT
 echo 'mode,version,run,compounds,elapsed_s' > "$tmp/samples"
@@ -12,12 +14,12 @@ for m in nounix posix; do
         p=$v-bench-$m
         expected=absent
         if [[ $m == posix ]]; then expected=verified; fi
-        awk -v mode="$m" -v version="$v" -v expected="$expected" '
+        awk -v rounds="$rounds" -v mode="$m" -v version="$v" -v expected="$expected" '
             NR==1 {if ($0!="mode=" mode) exit 1; next}
             NR==2 {if ($0!="posix_negotiate=" expected) exit 1; next}
             NR==3 {if ($0!="dialect=0x311 path=cw-libsmb2-a385001c1ee8.dat bytes=1024") exit 1; next}
-            NR==15 {
-                if ($0!="verified 1980001 CREATE+WRITE(1024)+CLOSE including setup posix_create=" expected) exit 1
+            NR==rounds+5 {
+                if ($0!="verified " (1+180000*(1+rounds)) " CREATE+WRITE(1024)+CLOSE including setup posix_create=" expected) exit 1
                 next
             }
             {
@@ -25,12 +27,12 @@ for m in nounix posix; do
                     $3!=180000 || $4!~/^[0-9]+$/ || $4+0<10000000000) exit 1
                 if (NR!=4) printf "%s,%s,%d,%d,%.9f\n",mode,version,$2,$3,$4/1e9
             }
-            END {if (NR!=15) exit 1}
+            END {if (NR!=rounds+5) exit 1}
         ' "$p.log" >> "$tmp/samples"
     done
 done
-[[ $(wc -l < "$tmp/samples") == 41 ]]
-awk -F, '
+[[ $(wc -l < "$tmp/samples") == $((4 * rounds + 1)) ]]
+awk -v rounds="$rounds" -F, '
     NR>1 {
         k=$1 SUBSEP $2
         sum[k]+=$5
@@ -45,9 +47,10 @@ awk -F, '
         split("nounix posix",m," ")
         for (i=1;i<=2;i++) {
             p=m[i] SUBSEP "parent"; tkey=m[i] SUBSEP "target"
-            if (n[p]!=10 || n[tkey]!=10) exit 1
-            result(m[i],"median",(t[p,5]+t[p,6])/2,(t[tkey,5]+t[tkey,6])/2)
-            result(m[i],"mean",sum[p]/10,sum[tkey]/10)
+            if (n[p]!=rounds || n[tkey]!=rounds) exit 1
+            a=int((rounds+1)/2); b=int(rounds/2)+1
+            result(m[i],"median",(t[p,a]+t[p,b])/2,(t[tkey,a]+t[tkey,b])/2)
+            result(m[i],"mean",sum[p]/rounds,sum[tkey]/rounds)
         }
     }
 ' "$tmp/samples" >> "$tmp/summary"

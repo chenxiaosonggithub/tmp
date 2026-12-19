@@ -1,5 +1,26 @@
 # 04 · 双 FLUSH
 
+## 本轮复测 · `caddd1395411` 对比第一父提交 `3db7489f1ca1`
+
+先测目标，再测父提交。每种模式预热后各测 5 轮，最短一轮 15.067 秒。表中为每轮耗时中位数，节省和降幅按未舍入值计算。
+
+| 负载 | 模式 | 每轮次数 | 父版 (s) | 目标 (s) | 节省 (s) | 降幅 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 双 FLUSH | nounix | 120,000 | 38.224 | 15.810 | 22.414 | 58.64% |
+| 双 FLUSH | posix | 120,000 | 38.291 | 15.624 | 22.667 | 59.20% |
+
+计时结束后单独跟踪主响应缓冲区的申请量。两种模式下的字节数和降幅都与提交说明一致。
+
+| 请求 | 父版 (B) | 目标 (B) | 降幅 |
+| --- | ---: | ---: | ---: |
+| FLUSH + FLUSH | 4,194,756 | 900 | 99.98% |
+
+[总报告](../retest/report.md#p13) · [复测步骤](../retest/README.md) · [计时原始记录](../retest/results/13-timing.zip) · [调试原始记录](../retest/results/13-memory.zip)
+
+---
+
+以下为历史记录及原有复测步骤。
+
 **Subject** `smb/server: reserve small buffers for fixed-size replies in compounds` · [补丁索引](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/README.md)
 
 [复测步骤](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/fixed-compound-reply/methods.md) · [配置](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/fixed-compound-reply/case.conf) · [客户端](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/fixed-compound-reply/client.sh) · [服务端](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/fixed-compound-reply/server.sh) · [测试程序](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/fixed-compound-reply/compound.c) · [汇总脚本](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/fixed-compound-reply/summarize.py) · [全部用例](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/common/README.md)

@@ -1,5 +1,26 @@
 # 01 · 文件系统属性查询
 
+## 本轮复测 · `53428764c8ee` 对比第一父提交 `7378bb9f81b1`
+
+先测目标，再测父提交。每种模式预热后各测 5 轮，最短一轮 12.911 秒。表中为每轮耗时中位数，节省和降幅按未舍入值计算。
+
+| 负载 | 模式 | 每轮次数 | 父版 (s) | 目标 (s) | 节省 (s) | 降幅 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 文件系统属性 | nounix | 150,000 | 41.979 | 14.200 | 27.779 | 66.17% |
+| 文件系统属性 | posix | 150,000 | 43.091 | 13.403 | 29.688 | 68.90% |
+
+计时结束后单独跟踪主响应缓冲区的申请量。两种模式下的字节数和降幅都与提交说明一致。
+
+| 请求 | 父版 (B) | 目标 (B) | 降幅 |
+| --- | ---: | ---: | ---: |
+| CREATE + QUERY_INFO + CLOSE | 4,194,756 | 1,468 | 99.97% |
+
+[总报告](../retest/report.md#p10) · [复测步骤](../retest/README.md) · [计时原始记录](../retest/results/10-timing.zip) · [调试原始记录](../retest/results/10-memory.zip)
+
+---
+
+以下为历史记录及原有复测步骤。
+
 **Subject** `smb/server: use small compound replies for short name queries` · [补丁索引](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/README.md)
 
 [复测步骤](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/short-name-reply/methods.md) · [配置](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/short-name-reply/case.conf) · [客户端](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/short-name-reply/client.sh) · [服务端](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/short-name-reply/server.sh) · [测试程序](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/short-name-reply/query.c) · [汇总脚本](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/short-name-reply/summarize.py) · [全部用例](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/common/README.md)

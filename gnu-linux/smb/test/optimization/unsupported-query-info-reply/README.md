@@ -1,5 +1,26 @@
 # 07 · 不支持的 QUERY_INFO 类
 
+## 本轮复测 · `1c742d48753f` 对比第一父提交 `9833b10ce661`
+
+先测目标，再测父提交。每种模式预热后各测 5 轮，最短一轮 13.529 秒。表中为每轮耗时中位数，节省和降幅按未舍入值计算。
+
+| 负载 | 模式 | 每轮次数 | 父版 (s) | 目标 (s) | 节省 (s) | 降幅 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 不支持的查询类 | nounix | 155,000 | 43.302 | 14.018 | 29.284 | 67.63% |
+| 不支持的查询类 | posix | 155,000 | 43.700 | 13.913 | 29.786 | 68.16% |
+
+计时结束后单独跟踪主响应缓冲区的申请量。两种模式下的字节数和降幅都与提交说明一致。
+
+| 请求 | 父版 (B) | 目标 (B) | 降幅 |
+| --- | ---: | ---: | ---: |
+| CREATE + QUERY_INFO + CLOSE | 4,194,756 | 1,468 | 99.97% |
+
+[总报告](../retest/report.md#p16) · [复测步骤](../retest/README.md) · [计时原始记录](../retest/results/16-timing.zip) · [调试原始记录](../retest/results/16-memory.zip)
+
+---
+
+以下为历史记录及原有复测步骤。
+
 **Subject** `smb/server: shrink compound replies for unsupported QUERY_INFO classes` · [补丁索引](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/README.md)
 
 [复测步骤](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/unsupported-query-info-reply/methods.md) · [配置](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/unsupported-query-info-reply/case.conf) · [客户端](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/unsupported-query-info-reply/client.sh) · [服务端](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/unsupported-query-info-reply/server.sh) · [测试程序](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/unsupported-query-info-reply/query.c) · [汇总脚本](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/unsupported-query-info-reply/summarize.py) · [全部用例](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/common/README.md)

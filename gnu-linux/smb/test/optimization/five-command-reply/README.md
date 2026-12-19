@@ -1,5 +1,27 @@
 # 06 · 五项复合请求
 
+## 本轮复测 · `9833b10ce661` 对比第一父提交 `fd22359be93e`
+
+先测目标，再测父提交。每种模式预热后各测 5 轮，最短一轮 14.142 秒。表中为每轮耗时中位数，节省和降幅按未舍入值计算。
+
+| 负载 | 模式 | 每轮次数 | 父版 (s) | 目标 (s) | 节省 (s) | 降幅 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 五次基本信息查询 | nounix | 160,000 | 43.778 | 14.946 | 28.832 | 65.86% |
+| 五次基本信息查询 | posix | 160,000 | 43.214 | 14.473 | 28.741 | 66.51% |
+
+计时结束后单独跟踪主响应缓冲区的申请量。两种模式下的字节数和降幅都与提交说明一致。
+
+| 请求 | 父版 (B) | 目标 (B) | 降幅 |
+| --- | ---: | ---: | ---: |
+| Reparse point chain (16 KiB) | 4,194,756 | 26,332 | 99.37% |
+| 5 x FILE_BASIC_INFORMATION | 4,194,756 | 2,244 | 99.95% |
+
+[总报告](../retest/report.md#p15) · [复测步骤](../retest/README.md) · [计时原始记录](../retest/results/15-timing.zip) · [调试原始记录](../retest/results/15-memory.zip)
+
+---
+
+以下为历史记录及原有复测步骤。
+
 **Subject** `smb/server: size five-command compounds for reparse point queries` · [补丁索引](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/README.md)
 
 [复测步骤](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/five-command-reply/methods.md) · [配置](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/five-command-reply/case.conf) · [客户端](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/five-command-reply/client.sh) · [服务端](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/five-command-reply/server.sh) · [测试程序](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/five-command-reply/compound.c) · [汇总脚本](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/five-command-reply/summarize.py) · [全部用例](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/common/README.md)

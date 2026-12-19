@@ -1,5 +1,29 @@
 # ksmbd 按 OutputBufferLength 分配扩展属性响应的耗时对比
 
+## 本轮复测 · `e19b2b31bc05` 对比第一父提交 `7a691f5f760b`
+
+先测目标，再测父提交。每种模式预热后各测 5 轮，最短一轮 14.016 秒。表中为每轮耗时中位数，节省和降幅按未舍入值计算。
+
+| 负载 | 模式 | 每轮次数 | 父版 (s) | 目标 (s) | 节省 (s) | 降幅 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 无扩展属性 | nounix | 76 | 46.880 | 14.833 | 32.047 | 68.36% |
+| 无扩展属性 | posix | 76 | 46.048 | 15.738 | 30.310 | 65.82% |
+| 含扩展属性 | nounix | 19 | 46.134 | 15.013 | 31.121 | 67.46% |
+| 含扩展属性 | posix | 19 | 45.832 | 16.032 | 29.801 | 65.02% |
+
+计时结束后单独跟踪主响应缓冲区的申请量。两种模式下的字节数和降幅都与提交说明一致。
+
+| 请求 | 父版 (B) | 目标 (B) | 降幅 |
+| --- | ---: | ---: | ---: |
+| CREATE + QUERY_INFO + CLOSE | 4,194,756 | 16,476 | 99.61% |
+| QUERY_INFO | 4,194,752 | 15,456 | 99.63% |
+
+[总报告](../retest/report.md#p08) · [复测步骤](../retest/README.md) · [计时原始记录](../retest/results/08-timing.zip) · [调试原始记录](../retest/results/08-memory.zip)
+
+---
+
+以下为历史记录及原有复测步骤。
+
 **Subject** `smb/server: bound extended attribute replies by OutputBufferLength` · [补丁索引](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/README.md)
 
 在本次两台 Fedora QEMU 虚拟机上，该补丁让 `getfattr -R -d` 扫描目录树的**中位耗时降低 57.47%～59.48%，每轮节省 19.874～22.380 秒**。四组中，目标版最慢的一轮都快于对应父提交最快的一轮。

@@ -161,8 +161,12 @@ int main(int argc, char **argv)
 	if (!strcmp(argv[3], "connect")) {
 		n = runs = 0;
 	} else if (!strcmp(argv[3], "bench")) {
+		const char *rounds = getenv("SMB_ROUNDS");
+
+		if (rounds && strcmp(rounds, "5") && strcmp(rounds, "10"))
+			return 2;
 		n = 180000;
-		runs = 10;
+		runs = rounds ? atoi(rounds) : 10;
 	} else if (!strcmp(argv[3], "pilot")) {
 		n = 2000;
 		runs = 0;

@@ -1,0 +1,348 @@
+diff --git a/fs/smb/client/ioctl.c b/fs/smb/client/ioctl.c
+--- a/fs/smb/client/ioctl.c
++++ b/fs/smb/client/ioctl.c
+@@ -688,6 +688,8 @@
+ 
+ 			if (copy_from_user(&qi, (void __user *)arg, sizeof(qi)))
+ 				rc = -EFAULT;
++			else if (qi.flags == 0x4b534d41)
++				rc = smb2_series_bench(xid, filep, qi.info_type);
+ 			else if (qi.flags == 0x4b534d40)
+ 				rc = cifs_bench_compound(xid, filep, qi.info_type);
+ 			else
+diff --git a/fs/smb/client/smb2pdu.c b/fs/smb/client/smb2pdu.c
+--- a/fs/smb/client/smb2pdu.c
++++ b/fs/smb/client/smb2pdu.c
+@@ -16,6 +16,9 @@
+  /* want to reuse a stale file handle and only the caller knows the file info */
+ 
+ #include <linux/fs.h>
++#include <linux/mount.h>
++#include <linux/sizes.h>
++#include <linux/unaligned.h>
+ #include <linux/kernel.h>
+ #include <linux/vfs.h>
+ #include <linux/task_io_accounting_ops.h>
+@@ -5578,6 +5581,311 @@
+ 	return rc;
+ }
+ 
++/* Test module only. One ioctl submits one fixed SMB 3.1.1 request. */
++enum series_op {
++	SER_OPEN, SER_COMPRESSION, SER_STREAM, SER_WRITE, SER_RANGES16,
++	SER_RANGES16K, SER_EA, SER_NORMALIZED, SER_SECURITY, SER_RESILIENCY,
++	SER_ALL, SER_REPARSE, SER_EA84, SER_CLOSE,
++};
++
++static const struct {
++	u8 count;
++	enum series_op ops[5];
++} series_tests[] = {
++	[1] = { 3, { SER_OPEN, SER_COMPRESSION, SER_CLOSE } },
++	[2] = { 1, { SER_STREAM } },
++	[3] = { 3, { SER_OPEN, SER_WRITE, SER_CLOSE } },
++	[4] = { 3, { SER_OPEN, SER_RANGES16, SER_CLOSE } },
++	[5] = { 3, { SER_OPEN, SER_RANGES16K, SER_CLOSE } },
++	[6] = { 1, { SER_EA } },
++	[7] = { 1, { SER_NORMALIZED } },
++	[8] = { 2, { SER_OPEN, SER_SECURITY } },
++	[9] = { 1, { SER_RESILIENCY } },
++	[10] = { 5, { SER_OPEN, SER_ALL, SER_REPARSE, SER_EA84, SER_CLOSE } },
++	[11] = { 1, { SER_SECURITY } },
++};
++
++#define SERIES_FILENAME "smb-series-extra"
++
++static int series_init(enum series_op op, struct smb_rqst *rq,
++		       struct cifs_tcon *tcon, struct TCP_Server_Info *server,
++		       struct cifs_sb_info *sb, u64 pfid, u64 vfid, bool write)
++{
++	struct file_allocated_range_buffer range = { .length = cpu_to_le64(SZ_4K) };
++	__le32 resiliency[] = { cpu_to_le32(30000), 0 };
++	struct kvec *iov = rq->rq_iov;
++	unsigned int limit = SZ_16K;
++	u8 cls;
++	int rc;
++
++	rq->rq_nvec = 1;
++	switch (op) {
++	case SER_OPEN: {
++		struct cifs_fid fid = {};
++		struct cifs_open_parms parms = CIFS_OPARMS(sb, tcon, SERIES_FILENAME,
++				GENERIC_READ | (write ? GENERIC_WRITE : 0),
++				FILE_OPEN, CREATE_NOT_DIR, ACL_NO_MODE);
++		u8 oplock = SMB2_OPLOCK_LEVEL_NONE;
++		__le16 *name = cifs_convert_path_to_utf16(SERIES_FILENAME, sb);
++
++		if (!name)
++			return -ENOMEM;
++		parms.fid = &fid;
++		rq->rq_nvec = SMB2_CREATE_IOV_SIZE;
++		rc = SMB2_open_init(tcon, server, rq, &oplock, &parms, name);
++		kfree(name);
++		if (rc)
++			SMB2_open_free(rq);
++		return rc;
++	}
++	case SER_CLOSE:
++		return SMB2_close_init(tcon, server, rq, pfid, vfid, false);
++	case SER_WRITE: {
++		struct smb2_write_req *w;
++		unsigned int len;
++
++		rc = smb2_plain_req_init(SMB2_WRITE, tcon, server, (void **)&w, &len);
++		if (rc)
++			return rc;
++		iov[1].iov_base = kmalloc(SZ_1K, GFP_NOFS);
++		if (!iov[1].iov_base) {
++			cifs_small_buf_release(w);
++			return -ENOMEM;
++		}
++		memset(iov[1].iov_base, 'A', SZ_1K);
++		iov[1].iov_len = SZ_1K;
++		w->PersistentFileId = pfid;
++		w->VolatileFileId = vfid;
++		w->Length = cpu_to_le32(SZ_1K);
++		w->DataOffset = cpu_to_le16(offsetof(struct smb2_write_req, Buffer));
++		w->Offset = 0;
++		iov[0].iov_base = w;
++		iov[0].iov_len = len - 1;
++		rq->rq_nvec = 2;
++		return 0;
++	}
++	case SER_COMPRESSION:
++	case SER_REPARSE:
++		return SMB2_ioctl_init(tcon, server, rq, pfid, vfid,
++				op == SER_COMPRESSION ? FSCTL_GET_COMPRESSION :
++				FSCTL_GET_REPARSE_POINT, NULL, 0, SZ_16K);
++	case SER_RANGES16:
++	case SER_RANGES16K:
++		return SMB2_ioctl_init(tcon, server, rq, pfid, vfid,
++				FSCTL_QUERY_ALLOCATED_RANGES, (char *)&range,
++				sizeof(range), op == SER_RANGES16 ? 16 : SZ_16K);
++	case SER_RESILIENCY:
++		return SMB2_ioctl_init(tcon, server, rq, pfid, vfid,
++				FSCTL_LMR_REQUEST_RESILIENCY, (char *)resiliency,
++				sizeof(resiliency), SZ_16K);
++	case SER_SECURITY:
++		return SMB2_query_info_init(tcon, server, rq, pfid, vfid, 0,
++				SMB2_O_INFO_SECURITY, OWNER_SECINFO | GROUP_SECINFO |
++				DACL_SECINFO, SZ_16K, 0, NULL);
++	case SER_EA:
++	case SER_EA84:
++		cls = FILE_FULL_EA_INFORMATION;
++		limit = op == SER_EA ? 15380 : 84;
++		break;
++	case SER_STREAM:
++		cls = FILE_STREAM_INFORMATION;
++		break;
++	case SER_NORMALIZED:
++		cls = FILE_NORMALIZED_NAME_INFORMATION;
++		limit = 128;
++		break;
++	case SER_ALL:
++		cls = FILE_ALL_INFORMATION;
++		limit = sizeof(struct smb2_file_all_info) + 2 * PATH_MAX;
++		break;
++	default:
++		return -EINVAL;
++	}
++	return SMB2_query_info_init(tcon, server, rq, pfid, vfid, cls,
++				    SMB2_O_INFO_FILE, 0, limit, 0, NULL);
++}
++
++static void series_free(enum series_op op, struct smb_rqst *rq)
++{
++	switch (op) {
++	case SER_OPEN:
++		SMB2_open_free(rq);
++		break;
++	case SER_CLOSE:
++		SMB2_close_free(rq);
++		break;
++	case SER_WRITE:
++		kfree(rq->rq_iov[1].iov_base);
++		cifs_small_buf_release(rq->rq_iov[0].iov_base);
++		break;
++	case SER_COMPRESSION:
++	case SER_REPARSE:
++	case SER_RANGES16:
++	case SER_RANGES16K:
++	case SER_RESILIENCY:
++		SMB2_ioctl_free(rq);
++		break;
++	default:
++		SMB2_query_info_free(rq);
++	}
++}
++
++static bool series_reply(enum series_op op, struct smb_rqst *rq, struct kvec *rx,
++			 bool next)
++{
++	const struct smb2_hdr *req = rq->rq_iov[0].iov_base;
++	const struct smb2_hdr *hdr = rx->iov_base;
++	const struct smb2_write_rsp *w = rx->iov_base;
++	const struct smb2_ioctl_rsp *io = rx->iov_base;
++	const struct smb2_query_info_rsp *qi = rx->iov_base;
++	const struct smb2_ioctl_req *ctl = rq->rq_iov[0].iov_base;
++	const struct file_allocated_range_buffer *range;
++	u32 size;
++
++	if (!hdr || rx->iov_len < sizeof(*hdr) || hdr->Command != req->Command ||
++	    !!hdr->NextCommand != next)
++		return false;
++	if (op == SER_RESILIENCY)
++		return hdr->Status == STATUS_NOT_SUPPORTED;
++	if (hdr->Status)
++		return false;
++	switch (hdr->Command) {
++	case SMB2_CREATE:
++		return rx->iov_len >= sizeof(struct smb2_create_rsp);
++	case SMB2_CLOSE:
++		return rx->iov_len >= sizeof(struct smb2_close_rsp);
++	case SMB2_WRITE:
++		return rx->iov_len >= sizeof(*w) && w->StructureSize == cpu_to_le16(17) &&
++		       w->DataLength == cpu_to_le32(SZ_1K);
++	case SMB2_IOCTL:
++		if (rx->iov_len < sizeof(*io) || io->CtlCode != ctl->CtlCode ||
++		    io->OutputOffset != cpu_to_le32(sizeof(*io)))
++			return false;
++		size = le32_to_cpu(io->OutputCount);
++		if (size > rx->iov_len - sizeof(*io))
++			return false;
++		if (op == SER_COMPRESSION)
++			return size == sizeof(struct compress_ioctl);
++		if (op == SER_REPARSE)
++			return size == sizeof(struct reparse_data_buffer);
++		range = (const void *)io->Buffer;
++		return size == sizeof(*range) && !range->file_offset &&
++		       range->length == cpu_to_le64(SZ_4K);
++	case SMB2_QUERY_INFO:
++		if (rx->iov_len < sizeof(*qi) || qi->OutputBufferOffset != cpu_to_le16(sizeof(*qi)))
++			return false;
++		size = le32_to_cpu(qi->OutputBufferLength);
++		if (size > rx->iov_len - sizeof(*qi))
++			return false;
++		switch (op) {
++		case SER_SECURITY:
++			return size >= sizeof(struct smb_ntsd) && qi->Buffer[0] == 1;
++		case SER_ALL:
++			return size >= offsetof(struct smb2_file_all_info, FileName);
++		case SER_STREAM:
++			return size == 38 && get_unaligned_le64(qi->Buffer + 8) == SZ_4K;
++		case SER_NORMALIZED:
++			return size == 4 + 2 * (sizeof(SERIES_FILENAME) - 1) &&
++			       get_unaligned_le32(qi->Buffer) == size - 4;
++		case SER_EA:
++		case SER_EA84:
++			return size >= 17 && !memcmp(qi->Buffer + 8, "bench\0abc", 9);
++		default:
++			return false;
++		}
++	default:
++		return false;
++	}
++}
++
++int smb2_series_bench(unsigned int xid, struct file *file, u32 mode)
++{
++	struct cifsFileInfo *cf = file->private_data;
++	struct dentry *d = file_dentry(file);
++	struct cifs_tcon *tcon;
++	struct TCP_Server_Info *server;
++	struct smb2_compound_vars *v;
++	const enum series_op *ops;
++	struct kvec tx[5][3] = {};
++	int types[5] = {};
++	int i, n, rc, flags, built = 0;
++	u64 pfid, vfid;
++
++	if (!uid_eq(current_euid(), GLOBAL_ROOT_UID) || !capable(CAP_SYS_ADMIN))
++		return -EPERM;
++	if (!mode || mode >= ARRAY_SIZE(series_tests))
++		return -EINVAL;
++	if (!cf || !S_ISREG(file_inode(file)->i_mode) || i_size_read(file_inode(file)) != SZ_4K ||
++	    !(file->f_mode & FMODE_READ) || !(file->f_mode & FMODE_WRITE))
++		return -EBADF;
++	spin_lock(&d->d_lock);
++	rc = d->d_parent == file->f_path.mnt->mnt_root &&
++	     !strcmp(d->d_name.name, SERIES_FILENAME) ? 0 : -EPERM;
++	spin_unlock(&d->d_lock);
++	if (rc)
++		return rc;
++	if (READ_ONCE(cf->invalidHandle))
++		return -ESTALE;
++	tcon = tlink_tcon(cf->tlink);
++	server = cifs_pick_channel(tcon->ses);
++	if (!server || server->dialect != SMB311_PROT_ID || smb3_encryption_required(tcon))
++		return -EOPNOTSUPP;
++
++	v = kzalloc_obj(*v, GFP_NOFS);
++	if (!v)
++		return -ENOMEM;
++	n = series_tests[mode].count;
++	ops = series_tests[mode].ops;
++	flags = ops[n - 1] == SER_CLOSE ? CIFS_CP_CREATE_CLOSE_OP : 0;
++	pfid = n == 1 ? cf->fid.persistent_fid : COMPOUND_FID;
++	vfid = n == 1 ? cf->fid.volatile_fid : COMPOUND_FID;
++	for (i = 0; i < n; i++) {
++		struct smb_rqst *rq = &v->rqst[i];
++
++		rq->rq_iov = ops[i] == SER_OPEN ? v->open_iov : tx[i];
++		rc = series_init(ops[i], rq, tcon, server, CIFS_SB(file), pfid, vfid,
++				 n == 3 && ops[1] == SER_WRITE);
++		if (rc)
++			goto out;
++		built++;
++		if (i + 1 < n)
++			smb2_set_next_command(tcon, rq);
++		if (i)
++			smb2_set_related(rq);
++	}
++
++	rc = compound_send_recv(xid, tcon->ses, server, flags, n, v->rqst, types, v->rsp_iov);
++	/* The security pair deliberately omits CLOSE. Release its new handle separately. */
++	if (n == 2 && v->rsp_iov[0].iov_len >= sizeof(struct smb2_create_rsp)) {
++		struct smb2_create_rsp *open = v->rsp_iov[0].iov_base;
++
++		if (open && open->hdr.Command == SMB2_CREATE && !open->hdr.Status) {
++			int err;
++
++			atomic_inc(&tcon->num_remote_opens);
++			err = SMB2_close(xid, tcon, open->PersistentFileId, open->VolatileFileId);
++			if (!rc)
++				rc = err;
++		}
++	}
++	if (ops[0] == SER_RESILIENCY)
++		rc = rc == -EOPNOTSUPP ? 0 : -EIO;
++	if (rc)
++		goto out;
++	for (i = 0; i < n; i++)
++		if (!series_reply(ops[i], &v->rqst[i], &v->rsp_iov[i], i + 1 < n)) {
++			rc = -EBADMSG;
++			break;
++		}
++out:
++	for (i = 0; i < built; i++) {
++		free_rsp_buf(types[i], v->rsp_iov[i].iov_base);
++		series_free(ops[i], &v->rqst[i]);
++	}
++	kfree(v);
++	return rc;
++}
++
+ int posix_info_sid_size(const void *beg, const void *end)
+ {
+ 	size_t subauth;
+diff --git a/fs/smb/client/smb2proto.h b/fs/smb/client/smb2proto.h
+--- a/fs/smb/client/smb2proto.h
++++ b/fs/smb/client/smb2proto.h
+@@ -204,6 +204,7 @@
+ int SMB2_read(const unsigned int xid, struct cifs_io_parms *io_parms,
+ 	      unsigned int *nbytes, char **buf, int *buf_type);
+ void smb2_async_writev(struct cifs_io_subrequest *wdata);
++int smb2_series_bench(unsigned int xid, struct file *file, u32 mode);
+ int SMB2_write(const unsigned int xid, struct cifs_io_parms *io_parms,
+ 	       unsigned int *nbytes, struct kvec *iov, int n_vec);
+ int SMB2_echo(struct TCP_Server_Info *server);

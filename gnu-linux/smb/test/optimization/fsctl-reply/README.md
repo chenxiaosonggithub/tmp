@@ -1,5 +1,27 @@
 # ksmbd 的 4 KiB copy_file_range 对比
 
+## 本轮复测 · `5264e9c1e251` 对比第一父提交 `27a79de2f1e0`
+
+先测目标，再测父提交。每种模式预热后各测 5 轮，最短一轮 14.452 秒。表中为每轮耗时中位数，节省和降幅按未舍入值计算。
+
+| 负载 | 模式 | 每轮次数 | 父版 (s) | 目标 (s) | 节省 (s) | 降幅 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 复制 4 KiB | nounix | 45,000 | 25.089 | 14.751 | 10.339 | 41.21% |
+| 复制 4 KiB | posix | 45,000 | 26.230 | 16.140 | 10.090 | 38.47% |
+
+计时结束后单独跟踪主响应缓冲区的申请量。两种模式下的字节数和降幅都与提交说明一致。
+
+| 请求 | 父版 (B) | 目标 (B) | 降幅 |
+| --- | ---: | ---: | ---: |
+| IOCTL | 4,194,752 | 448 | 99.99% |
+| CREATE + IOCTL + CLOSE | 4,194,756 | 1,468 | 99.97% |
+
+[总报告](../retest/report.md#p03) · [复测步骤](../retest/README.md) · [计时原始记录](../retest/results/03-timing.zip) · [调试原始记录](../retest/results/03-memory.zip)
+
+---
+
+以下为历史记录及原有复测步骤。
+
 **Subject** `smb/server: use small reply buffers for fixed-size FSCTLs` · [补丁索引](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/README.md)
 
 在同一对 Fedora QEMU 虚拟机上，每轮连续复制 60,000 个 4 KiB 块。目标提交的中位耗时在非 POSIX 挂载下降低 55.96%，在 POSIX 挂载下降低 58.43%。全部 20 次正式计时在 12.875～35.657 秒之间。

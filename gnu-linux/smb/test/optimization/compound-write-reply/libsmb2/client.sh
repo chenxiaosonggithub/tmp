@@ -10,7 +10,10 @@ phase=${3:?pilot, bench, trace or connect}
 [[ $version == target || $version == parent ]]
 case $phase in
     pilot) count=2001 ;;
-    bench) count=1980001 ;;
+    bench)
+        export SMB_ROUNDS=${SMB_ROUNDS-10}
+        [[ $SMB_ROUNDS == 5 || $SMB_ROUNDS == 10 ]]
+        count=$((1 + 180000 * (1 + SMB_ROUNDS))) ;;
     trace) count=11 ;;
     connect) count=0 ;;
     *) exit 2 ;;
@@ -30,8 +33,8 @@ for mode in nounix posix; do
         grep -Fxq "verified $count CREATE+WRITE(1024)+CLOSE including setup posix_create=$expected" "$log"
     fi
     if [[ $phase == bench ]]; then
-        awk '/^(sample|warmup) / {i++; if ($4<10000000000) bad=1}
-             END {exit (bad || i!=11)}' "$log"
+        awk -v rounds="$SMB_ROUNDS" '/^(sample|warmup) / {i++; if ($4<10000000000) bad=1}
+             END {exit (bad || i!=rounds+1)}' "$log"
     fi
 done
 echo "complete $version $phase"

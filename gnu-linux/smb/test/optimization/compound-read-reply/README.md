@@ -1,5 +1,26 @@
 # ksmbd 短读复合请求的 readlink 性能复测
 
+## 本轮复测 · `cc075a0cdc03` 对比第一父提交 `d7ee225b2034`
+
+先测目标，再测父提交。每种模式预热后各测 5 轮，最短一轮 14.238 秒。表中为每轮耗时中位数，节省和降幅按未舍入值计算。
+
+| 负载 | 模式 | 每轮次数 | 父版 (s) | 目标 (s) | 节省 (s) | 降幅 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 复合 READ 1,067 B | nounix | 75,000 | 21.989 | 15.246 | 6.743 | 30.67% |
+| 复合 READ 1,067 B | posix | 75,000 | 22.072 | 15.628 | 6.444 | 29.20% |
+
+计时结束后单独跟踪主响应缓冲区的申请量。两种模式下的字节数和降幅都与提交说明一致。
+
+| 请求 | 父版 (B) | 目标 (B) | 降幅 |
+| --- | ---: | ---: | ---: |
+| CREATE + READ + CLOSE | 4,194,756 | 2,172 | 99.95% |
+
+[总报告](../retest/report.md#p05) · [复测步骤](../retest/README.md) · [计时原始记录](../retest/results/05-timing.zip) · [调试原始记录](../retest/results/05-memory.zip)
+
+---
+
+以下为历史记录及原有复测步骤。
+
 **Subject** `smb/server: bound compound reply space for short reads` · [补丁索引](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/README.md)
 
 使用两台 Fedora 40 x86_64 QEMU 虚拟机和 ksmbd 的 SMB 3.1.1 共享。先测目标提交，再测父提交。下表只包含本次 40 个新样本。

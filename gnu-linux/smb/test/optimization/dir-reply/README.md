@@ -1,5 +1,31 @@
 # ksmbd 目录遍历性能复测
 
+## 本轮复测 · `0e1ba61859c1` 对比第一父提交 `63882ae69339`
+
+先测目标，再测父提交。每种模式预热后各测 5 轮，最短一轮 13.375 秒。表中为每轮耗时中位数，节省和降幅按未舍入值计算。
+
+| 负载 | 模式 | 每轮次数 | 父版 (s) | 目标 (s) | 节省 (s) | 降幅 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 遍历 2,000 个小目录 | nounix | 26 | 31.063 | 15.308 | 15.755 | 50.72% |
+| 遍历 2,000 个小目录 | posix | 26 | 30.899 | 15.623 | 15.276 | 49.44% |
+| 遍历万文件目录 | nounix | 450 | 22.623 | 18.342 | 4.281 | 18.92% |
+| 遍历万文件目录 | posix | 450 | 27.291 | 21.793 | 5.499 | 20.15% |
+
+两版每轮的目录查询次数相同，但小目录场景的父版发出了更多附加的 `QUERY_INFO` 请求。端到端耗时包含这些请求，详见[每轮请求数](../retest/report.md#p01)。
+
+计时结束后单独跟踪主响应缓冲区的申请量。两种模式下的字节数和降幅都与提交说明一致。
+
+| 请求 | 父版 (B) | 目标 (B) | 降幅 |
+| --- | ---: | ---: | ---: |
+| CREATE + QUERY_DIRECTORY | 4,194,756 | 16,028 | 99.62% |
+| QUERY_DIRECTORY | 4,194,752 | 15,456 | 99.63% |
+
+[总报告](../retest/report.md#p01) · [复测步骤](../retest/README.md) · [计时原始记录](../retest/results/01-timing.zip) · [调试原始记录](../retest/results/01-memory.zip) · [上次 10 轮记录](../retest/history/ten-rounds/README.md)
+
+---
+
+以下为历史记录及原有复测步骤。
+
 **Subject** `smb/server: size directory replies by the requested output length` · [补丁索引](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/README.md)
 
 与父提交相比，该补丁在两种挂载方式下均缩短了遍历时间。小目录组的中位耗时下降 50.72% 和 52.65%，大目录组下降 24.68% 和 26.47%。

@@ -1,5 +1,28 @@
 # ksmbd 读取 SMB3 ACL 的耗时对比
 
+## 本轮复测 · `27a79de2f1e0` 对比第一父提交 `0e1ba61859c1`
+
+先测目标，再测父提交。每种模式预热后各测 5 轮，最短一轮 13.687 秒。表中为每轮耗时中位数，节省和降幅按未舍入值计算。
+
+| 负载 | 模式 | 每轮次数 | 父版 (s) | 目标 (s) | 节省 (s) | 降幅 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 读取 96 B ACL | nounix | 92,000 | 50.047 | 17.194 | 32.853 | 65.64% |
+| 读取 96 B ACL | posix | 92,000 | 47.718 | 15.116 | 32.602 | 68.32% |
+| 读取 660 B ACL | nounix | 92,000 | 49.645 | 17.043 | 32.601 | 65.67% |
+| 读取 660 B ACL | posix | 92,000 | 50.988 | 16.047 | 34.941 | 68.53% |
+
+计时结束后，用 96 B ACL 单独跟踪安全查询的主响应缓冲区申请量。两种模式下的字节数和降幅都与提交说明一致。
+
+| 请求 | 父版 (B) | 目标 (B) | 降幅 |
+| --- | ---: | ---: | ---: |
+| QUERY_INFO (security) | 4,194,752 | 448 | 99.99% |
+
+[总报告](../retest/report.md#p02) · [复测步骤](../retest/README.md) · [计时原始记录](../retest/results/02-timing.zip) · [调试原始记录](../retest/results/02-memory.zip) · [上次 10 轮记录](../retest/history/ten-rounds/README.md)
+
+---
+
+以下为历史记录及原有复测步骤。
+
 **Subject** `smb/server: use a small reply buffer for standalone security queries` · [补丁索引](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/README.md)
 
 Fedora QEMU · SMB 3.1.1 · 目标提交对比父提交

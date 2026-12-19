@@ -1,5 +1,28 @@
 # ksmbd 复合写请求耗时对比
 
+## 本轮复测 · `b47f50a3713a` 对比第一父提交 `cc075a0cdc03`
+
+先测目标，再测父提交。每种模式预热后各测 5 轮，最短一轮 15.331 秒。表中为每轮耗时中位数，节省和降幅按未舍入值计算。
+
+| 负载 | 模式 | 每轮次数 | 父版 (s) | 目标 (s) | 节省 (s) | 降幅 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 复合 WRITE 1 KiB | nounix | 180,000 | 51.971 | 15.908 | 36.062 | 69.39% |
+| 复合 WRITE 1 KiB | posix | 180,000 | 52.858 | 16.173 | 36.685 | 69.40% |
+
+计时结束后单独跟踪主响应缓冲区的申请量。两种模式下的字节数和降幅都与提交说明一致。
+
+| 请求 | 父版 (B) | 目标 (B) | 降幅 |
+| --- | ---: | ---: | ---: |
+| CREATE + WRITE + CLOSE | 4,194,756 | 1,468 | 99.97% |
+
+本轮用 libsmb2 直连。单独运行直连脚本时，对计时和汇总均设置 `SMB_ROUNDS=5` 可复现本轮次数。默认仍为 10 轮。
+
+[总报告](../retest/report.md#p06) · [复测步骤](../retest/README.md) · [计时原始记录](../retest/results/06-timing.zip) · [调试原始记录](../retest/results/06-memory.zip)
+
+---
+
+以下为历史记录及原有复测步骤。
+
 **Subject** `smb/server: bound compound reply space for writes` · [补丁索引](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/README.md)
 
 ## libsmb2 直连对比（无 CIFS 挂载）

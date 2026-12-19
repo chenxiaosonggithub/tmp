@@ -1,5 +1,9 @@
 # SMB 服务端优化补丁与测试目录
 
+[逐补丁复测报告](retest/report.md) · [脚本和复测步骤](retest/README.md) · [原始记录及汇总表](retest/results/)
+
+本轮对比 `63882ae69339..1c742d48753f` 中的 16 个优化补丁与各自第一父提交。每个版本、场景和挂载模式各测 5 轮，共 440 个正式样本，每轮超过 10 秒。目录遍历和独立安全查询使用新测的 80 个样本，[此前的 10 轮记录](retest/history/ten-rounds/README.md)单独保存。重构 `40f4531b39f2` 仅作为流信息查询的父提交。下表保留各场景原有脚本和历史报告。
+
 按补丁的完整 Subject 查找测试目录。点击目录名查看测试脚本，点击 Subject 查看对应的 `README.md`。复测前先在构建终端设置[路径变量](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/common/methods.md#路径变量)。
 
 | 测试目录 | Subject |

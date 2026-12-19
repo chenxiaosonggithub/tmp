@@ -1,5 +1,31 @@
 # ksmbd 按 MaxOutputResponse 分配 IOCTL 响应的耗时对比
 
+## 本轮复测 · `7a691f5f760b` 对比第一父提交 `b47f50a3713a`
+
+先测目标，再测父提交。每种模式预热后各测 5 轮，最短一轮 13.483 秒。表中为每轮耗时中位数，节省和降幅按未舍入值计算。
+
+| 负载 | 模式 | 每轮次数 | 父版 (s) | 目标 (s) | 节省 (s) | 降幅 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| SEEK_DATA / HOLE | nounix | 45,000 | 24.676 | 14.145 | 10.531 | 42.68% |
+| SEEK_DATA / HOLE | posix | 45,000 | 25.079 | 16.667 | 8.411 | 33.54% |
+| FIEMAP | nounix | 170,000 | 47.480 | 16.535 | 30.944 | 65.17% |
+| FIEMAP | posix | 170,000 | 47.011 | 15.940 | 31.071 | 66.09% |
+
+计时结束后单独跟踪主响应缓冲区的申请量。两种模式下的字节数和降幅都与提交说明一致。
+
+| 请求 | 父版 (B) | 目标 (B) | 降幅 |
+| --- | ---: | ---: | ---: |
+| IOCTL (16 B) | 4,194,752 | 448 | 99.99% |
+| CREATE + IOCTL (16 B) + CLOSE | 4,194,756 | 1,468 | 99.97% |
+| IOCTL (16 KiB) | 4,194,752 | 16,500 | 99.61% |
+| CREATE + IOCTL (16 KiB) + CLOSE | 4,194,756 | 17,516 | 99.58% |
+
+[总报告](../retest/report.md#p07) · [复测步骤](../retest/README.md) · [计时原始记录](../retest/results/07-timing.zip) · [调试原始记录](../retest/results/07-memory.zip)
+
+---
+
+以下为历史记录及原有复测步骤。
+
 **Subject** `smb/server: bound variable IOCTL replies by MaxOutputResponse` · [补丁索引](https://github.com/chenxiaosonggithub/tmp/blob/master/gnu-linux/smb/test/optimization/README.md)
 
 在本次两台 Fedora QEMU 虚拟机上，该补丁使 **SEEK_DATA 和 SEEK_HOLE 成对查询的中位耗时降低约 32%，FIEMAP 降低 52%～56%**。两种 SMB 3.1.1 挂载下，每组目标版最慢的一轮都快于对应父提交最快的一轮。
