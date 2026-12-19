@@ -1,4 +1,4 @@
-From 9950ba1d93f0295f28fd90f5685f3bcc3372513b Mon Sep 17 00:00:00 2001
+From caddd13954113b665a5bee2df5a5787822827afe Mon Sep 17 00:00:00 2001
 From: ChenXiaoSong <chenxiaosong@kylinos.cn>
 Date: Thu, 17 Dec 2026 01:12:32 +0800
 Subject: [PATCH 14/17] smb/server: reserve small buffers for fixed-size

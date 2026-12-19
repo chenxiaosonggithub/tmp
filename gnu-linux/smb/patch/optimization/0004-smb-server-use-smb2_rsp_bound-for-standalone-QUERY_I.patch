@@ -1,4 +1,4 @@
-From 1c563d6d1bdfdf590fa50be5138eec8916fc1725 Mon Sep 17 00:00:00 2001
+From 40f4531b39f2be4ca29ce12ec91aecc0913b5b56 Mon Sep 17 00:00:00 2001
 From: ChenXiaoSong <chenxiaosong@kylinos.cn>
 Date: Sun, 13 Dec 2026 06:45:13 +0000
 Subject: [PATCH 04/17] smb/server: use smb2_rsp_bound() for standalone
@@ -12,6 +12,8 @@ When adding a size limit for a file info class, it is easy to update
 one path and miss the other.
 
 No functional change.
+
+Signed-off-by: ChenXiaoSong <chenxiaosong@kylinos.cn>
 ---
  fs/smb/server/smb2pdu.c | 86 +++++++++++++++++------------------------
  1 file changed, 36 insertions(+), 50 deletions(-)

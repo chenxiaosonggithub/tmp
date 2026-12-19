@@ -1,4 +1,4 @@
-From e8a7597a0c09b66c1cfed2f947d819a39b98cbac Mon Sep 17 00:00:00 2001
+From a842426e7138ead56b426e644aac91c9df537f2a Mon Sep 17 00:00:00 2001
 From: ChenXiaoSong <chenxiaosong@kylinos.cn>
 Date: Thu, 17 Dec 2026 01:11:38 +0800
 Subject: [PATCH 12/17] smb/server: bound normalized name replies by

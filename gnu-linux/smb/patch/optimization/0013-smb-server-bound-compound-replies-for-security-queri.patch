@@ -1,4 +1,4 @@
-From ff87e79453b45538f009155bb95b92719f86e240 Mon Sep 17 00:00:00 2001
+From 3db7489f1ca13d5163bd2a07b70d1d7e8746d505 Mon Sep 17 00:00:00 2001
 From: ChenXiaoSong <chenxiaosong@kylinos.cn>
 Date: Thu, 17 Dec 2026 01:12:07 +0800
 Subject: [PATCH 13/17] smb/server: bound compound replies for security queries

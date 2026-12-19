@@ -1,5 +1,5 @@
-From 6c96f3446338bddd72d5ebf9cf25c8cbed51c1ea Mon Sep 17 00:00:00 2001
-From: ChenXiaoSong <chenxiaosong@kylinos.cn>
+From 6f89cf6afc4b63bb6fd7e6ca568ea453f0cfc6ba Mon Sep 17 00:00:00 2001
+From: ZhangGuoDong <zhangguodong@kylinos.cn>
 Date: Thu, 17 Dec 2026 01:12:55 +0800
 Subject: [PATCH 16/17] smb/server: size five-command compounds for reparse
  point queries
@@ -36,6 +36,7 @@ Test Results (two 4-vCPU VMs):
   nounix  49.556      16.377     66.95%
   posix   48.306      16.828     65.16%
 
+Signed-off-by: ZhangGuoDong <zhangguodong@kylinos.cn>
 Signed-off-by: ChenXiaoSong <chenxiaosong@kylinos.cn>
 ---
  fs/smb/server/smb2pdu.c | 4 ++--

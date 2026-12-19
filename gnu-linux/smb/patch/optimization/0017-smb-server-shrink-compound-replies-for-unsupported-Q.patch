@@ -1,5 +1,5 @@
-From b5b90b07ee5adde4e3cb37e07170232d114f1951 Mon Sep 17 00:00:00 2001
-From: ChenXiaoSong <chenxiaosong@kylinos.cn>
+From da377da3c618dc94fbb107eba74836c9abca636f Mon Sep 17 00:00:00 2001
+From: Youling Tang <tangyouling@kylinos.cn>
 Date: Thu, 17 Dec 2026 01:24:42 +0800
 Subject: [PATCH 17/17] smb/server: shrink compound replies for unsupported
  QUERY_INFO classes
@@ -35,6 +35,7 @@ Test Results (two 4-vCPU VMs):
   nounix  44.350      12.394     72.05%
   posix   44.207      12.895     70.83%
 
+Signed-off-by: Youling Tang <tangyouling@kylinos.cn>
 Signed-off-by: ChenXiaoSong <chenxiaosong@kylinos.cn>
 ---
  fs/smb/server/smb2pdu.c | 38 ++++++--------------------------------

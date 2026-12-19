@@ -1,4 +1,4 @@
-From 8183fa12fa0dcaee3809edb9acf9f452e01c95c3 Mon Sep 17 00:00:00 2001
+From 53428764c8eeb8452748238bf1bf1d7a22689902 Mon Sep 17 00:00:00 2001
 From: ChenXiaoSong <chenxiaosong@kylinos.cn>
 Date: Thu, 17 Dec 2026 01:08:53 +0800
 Subject: [PATCH 11/17] smb/server: use small compound replies for short name

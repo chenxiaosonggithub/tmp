@@ -1,4 +1,4 @@
-From 17af93fa9e7464db85dace1f436568249197082f Mon Sep 17 00:00:00 2001
+From 7a691f5f760b7c24374bac978aba10c501a87b4f Mon Sep 17 00:00:00 2001
 From: ChenXiaoSong <chenxiaosong@kylinos.cn>
 Date: Sat, 12 Dec 2026 20:48:09 +0800
 Subject: [PATCH 08/17] smb/server: bound variable IOCTL replies by
