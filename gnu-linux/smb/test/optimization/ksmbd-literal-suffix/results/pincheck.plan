@@ -1,0 +1,4 @@
+check 1 suffix 3 0 1
+check 1 base 3 0 1
+check 2 base 3 0 0
+check 2 suffix 3 0 0

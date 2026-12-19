@@ -1,0 +1,4 @@
+x86_64-build/smb-dir.9MnqJEuS/server-base.ko create_rsp_size=572
+query=65612, compound create+query+close=66628
+x86_64-build/smb-dir.9MnqJEuS/server-suffix.ko create_rsp_size=572
+query=65612, compound create+query+close=66628

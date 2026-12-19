@@ -1,0 +1,74 @@
+smb: client: resume cached directory scans without serializing readers
+
+Each getdents64() on a fully cached directory starts at the list
+head, skipping entries up to ctx->pos under de_mutex. Small buffers
+make the cost of a full scan quadratic. Even the final read at EOF
+walks the entire list.
+
+Remember the first entry that dir_emit() could not return and check
+the last position for EOF. Use the hint only when it is at or before
+the requested position. A seek or a competing reader can change the
+starting point but the existing position check still handles gaps.
+
+Stop accepting entries when the builder publishes the completed list.
+Check validity under de_mutex, then drop it before copying entries to
+userspace. Invalidation leaves the entries in place. Hold the tlink
+and cached fid through the walk and use READ_ONCE() and WRITE_ONCE()
+for the shared hint.
+
+With four processes repeatedly running ls on the same directory,
+median throughput rises from 151.30 to 283.75 scans/s. The median of
+the per-run 99th percentiles falls from 36.59 to 15.82 ms. Across ten
+pairs the geometric mean throughput gain is 85.13% for four readers
+and 8.02% for one reader.
+
+On x86-64 the hint adds one pointer per cached directory. There is
+no new per-open allocation.
+
+Memory Savings:
+
+  Allocation                  Before (B)  After (B)  Reduction
+  cached_fid                         440        448     -1.82%
+  cached_dirent                      168        168      0.00%
+
+Key Test Steps:
+
+  # Server (ksmbd exports /tmp/s_test on tmpfs as "test")
+  python: d = Path("/tmp/s_test/mf-bench")
+          d.mkdir()
+          for i in range(32768):
+              (d / f"{i:08d}").touch()
+
+  # Client (nounix, GNU coreutils 9.4, same directory per reader)
+  opts=vers=3.1.1,username=root,nosharesock,cache=none
+  mount -t cifs "//$server_ip/test" /mnt -o "$opts"
+  export LC_ALL=C
+  ls /mnt/mf-bench >/dev/null
+  ls -U /mnt/mf-bench >/dev/null
+
+  # For getdents64, use the listed buffer size. In the mixed case
+  # give each reader one of 4, 8, 12, 16, 24, 32, 48 and 64 KiB.
+  C program: int fd = open("/mnt/mf-bench", O_RDONLY | O_DIRECTORY);
+             while (syscall(SYS_getdents64, fd, buf, size) > 0)
+                     /* consume records */;
+             close(fd);
+  umount /mnt
+
+  # Each reader repeated one operation for at least 11 seconds.
+  # Balanced order, 11.000 to 11.060 wall seconds per run.
+  # QUERY_DIRECTORY counts stayed constant during cached scans.
+  # Median wall seconds per 1,000 scans across all readers,
+  # normalized from completed scans in each timed run.
+
+Test Results (two 4-vCPU VMs):
+
+  Operation       Readers  Pairs  Before (s)  After (s)  Reduction
+  ls                    1     10      24.247     22.482      7.28%
+  ls                    4     10       6.609      3.524     46.68%
+  ls -U                 1      6      13.955     12.583      9.83%
+  ls -U                 4     10       2.423      1.758     27.44%
+  ls -U                 8      6       2.502      1.756     29.82%
+  32 KiB                1      6       4.722      1.203     74.53%
+  32 KiB                4      6       5.334      0.362     93.21%
+  1 MiB                 4      6       2.074      0.311     85.03%
+  mixed                 8      6       6.482      0.505     92.21%

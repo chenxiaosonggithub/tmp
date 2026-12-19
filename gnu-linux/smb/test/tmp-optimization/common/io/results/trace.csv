@@ -1,0 +1,11 @@
+run,name,READ,WRITE,decrypt,decompress_work,dequeue,wake_from_dequeue,kmalloc_24_or_32_from_pin
+series,1-read-base,138,9,0,0,154,154,137
+series,1-read-inline-aux,138,9,0,0,154,154,0
+series,1-seal-base,138,9,154,0,154,154,137
+series,1-seal-decrypt-in-place,138,9,154,0,154,154,137
+series,1-write-base,138,9,0,0,154,154,137
+series,1-write-dequeue-wake,138,9,0,0,154,0,137
+compound,base,600,0,101,0,208,210,600
+compound,decrypt-in-place,600,0,101,0,208,210,600
+compound,dequeue-wake,600,0,101,0,208,2,600
+compound,inline-aux,600,0,101,0,208,210,400

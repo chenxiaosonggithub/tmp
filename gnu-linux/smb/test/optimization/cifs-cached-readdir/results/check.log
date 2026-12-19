@@ -1,0 +1,23 @@
+ls ls-1 6 rate 41.79 -> 45.06, paired +6.50% CI [+0.87,+12.45] lower +2.06% CPU -6.11% p95 -11.43% p99 -10.04%
+ls ls-4 6 rate 152.74 -> 285.70, paired +83.98% CI [+75.34,+93.04] lower +77.17% CPU -31.91% p95 -52.53% p99 -55.85%
+ls lsU-1 6 rate 71.66 -> 79.48, paired +12.68% CI [+7.87,+17.70] lower +8.89% CPU -11.24% p95 -16.35% p99 -17.90%
+ls lsU-4 6 rate 435.83 -> 576.97, paired +30.60% CI [+20.05,+42.07] lower +22.26% CPU -17.04% p95 -32.86% p99 -38.59%
+ls lsU-8 6 rate 399.71 -> 569.47, paired +42.94% CI [+37.03,+49.11] lower +38.29% CPU -22.73% p95 -40.95% p99 -41.17%
+direct dir1m-4 6 rate 482.15 -> 3219.82, paired +555.70% CI [+493.54,+624.36] lower +506.45% CPU -84.49% p95 -87.98% p99 -83.83%
+direct dir32-1 6 rate 211.92 -> 831.51, paired +295.74% CI [+273.81,+318.97] lower +278.45% CPU -74.73% p95 -74.74% p99 -71.29%
+direct dir32-4 6 rate 187.49 -> 2762.18, paired +1350.23% CI [+1277.17,+1427.16] lower +1292.64% CPU -93.08% p95 -92.27% p99 -89.71%
+direct mixed-8 6 rate 154.28 -> 1981.71, paired +1172.25% CI [+1125.62,+1220.65] lower +1135.55% CPU -90.43% p95 -95.31% p99 -97.34%
+confirm ls-4 4 rate 149.51 -> 278.61, paired +86.88% CI [+79.64,+94.40] lower +81.50% CPU -33.55% p95 -53.20% p99 -57.39%
+confirm lsU-4 4 rate 361.07 -> 562.84, paired +62.61% CI [+30.53,+102.57] lower +38.22% CPU -28.78% p95 -46.01% p99 -46.99%
+single ls-1 4 rate 39.35 -> 43.61, paired +10.34% CI [+7.28,+13.48] lower +8.07% CPU -9.37% p95 -10.03% p99 -13.57%
+combined dir1m-4 6 rate 482.15 -> 3219.82, paired +555.70% CI [+493.54,+624.36] lower +506.45% CPU -84.49% p95 -87.98% p99 -83.83%
+combined dir32-1 6 rate 211.92 -> 831.51, paired +295.74% CI [+273.81,+318.97] lower +278.45% CPU -74.73% p95 -74.74% p99 -71.29%
+combined dir32-4 6 rate 187.49 -> 2762.18, paired +1350.23% CI [+1277.17,+1427.16] lower +1292.64% CPU -93.08% p95 -92.27% p99 -89.71%
+combined ls-1 10 rate 41.24 -> 44.48, paired +8.02% CI [+4.68,+11.46] lower +5.31% CPU -7.43% p95 -10.87% p99 -11.47%
+combined ls-4 10 rate 151.30 -> 283.75, paired +85.13% CI [+80.18,+90.22] lower +81.11% CPU -32.57% p95 -52.80% p99 -56.47%
+combined lsU-1 6 rate 71.66 -> 79.48, paired +12.68% CI [+7.87,+17.70] lower +8.89% CPU -11.24% p95 -16.35% p99 -17.90%
+combined lsU-4 10 rate 412.84 -> 568.90, paired +42.57% CI [+27.99,+58.81] lower +30.63% CPU -21.96% p95 -38.47% p99 -42.10%
+combined lsU-8 6 rate 399.71 -> 569.47, paired +42.94% CI [+37.03,+49.11] lower +38.29% CPU -22.73% p95 -40.95% p99 -41.17%
+combined mixed-8 6 rate 154.28 -> 1981.71, paired +1172.25% CI [+1125.62,+1220.65] lower +1135.55% CPU -90.43% p95 -95.31% p99 -97.34%
+samples 132 pairs 66 worker windows 492 min elapsed 11.000065821 min overlap 10.993330096
+full scans 886129 ls 238256

@@ -1,0 +1,22 @@
+fcecfcd6597b15c01e1f1c8bea6b93135b863273
+ancestor 87d43ec024023d8653d1f602fa38e928fee8b8aa ksmbd: add request workqueue mode startup option
+ancestor 9dd730f5958cddf3267250c05cace31c68e873a9 workqueue: export attribute and sysfs setup helpers
+ancestor 6c7d3899eeac1e3725f1d892bc2c225f2584610e ksmbd: reset the server directly on startup failure
+ancestor 61318a4efa91630d2cbff9a44b8fc94e19565965 ksmbd: keep server in RESETTING until defaults are restored
+ancestor a8959be4e069b0c75c4038ef1840a9990b66e8a7 ksmbd: retain unsent READ pages on the TCP send queue
+ancestor 4bf2e24dda64987fa7c87d59475583959d88b1f8 ksmbd: send READ payloads with MSG_SPLICE_PAGES
+CONFIG_CC_VERSION_TEXT="clang version 21.1.8 (Fedora 21.1.8-4.fc43)"
+CONFIG_MODULE_SIG=y
+CONFIG_SLUB=y
+CONFIG_CIFS=m
+CONFIG_CIFS_COMPRESSION=y
+CONFIG_SMB_SERVER=m
+CONFIG_SMB_SERVER_SMBDIRECT=y
+CONFIG_SMB_SERVER_CHECK_CAP_NET_ADMIN=y
+CONFIG_SMB_SERVER_KERBEROS5=y
+CONFIG_SMB_SERVER_KUNIT_TESTS=m
+CONFIG_HAVE_DYNAMIC_FTRACE=y
+CONFIG_FTRACE=y
+CONFIG_FUNCTION_TRACER=y
+555d62b8805f42de7ab137d9be25262ed25279a0c2724be00a9d4ce00e30d032  x86_64-build/smb-opt.uHBSGBan/compound
+407d312b19bbab7fd250d2b14d02649aa80c09672cb7a309f648f8763c8b0c47  x86_64-build/pair.8weOYfrU/memory/06/libsmb2/deps/usr/lib/x86_64-linux-gnu/libsmb2.a

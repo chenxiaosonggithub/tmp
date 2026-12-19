@@ -1,0 +1,1 @@
+../../../../common/directory/scripts/fixture.py

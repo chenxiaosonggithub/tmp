@@ -1,0 +1,5 @@
+Unchanged ksmbd configuration, module and file list
+ok 4 readers, scan counts [4080, 4071, 4067, 4074] cycles 202 seconds 11.032
+ok 4 readers, scan counts [4026, 4025, 4030, 4019] cycles 201 seconds 11.009
+Each cached ls and ls -U issued 3 getdents64 calls with a 1 MiB buffer
+No monitored client or server kernel warnings

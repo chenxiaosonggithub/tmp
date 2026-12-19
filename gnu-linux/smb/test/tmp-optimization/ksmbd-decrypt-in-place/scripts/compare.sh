@@ -1,0 +1,1 @@
+../../common/io/scripts/compare.sh

@@ -1,0 +1,68 @@
+diff --git a/fs/smb/server/compress.c b/fs/smb/server/compress.c
+--- a/fs/smb/server/compress.c
++++ b/fs/smb/server/compress.c
+@@ -126,7 +126,8 @@
+ 	if (rc)
+ 		return rc;
+ 
+-	kvfree(work->request_buf);
++	kvfree(work->request_buf_base);
++	work->request_buf_base = out_buf;
+ 	work->request_buf = out_buf;
+ 	return 0;
+ }
+diff --git a/fs/smb/server/ksmbd_work.c b/fs/smb/server/ksmbd_work.c
+--- a/fs/smb/server/ksmbd_work.c
++++ b/fs/smb/server/ksmbd_work.c
+@@ -92,7 +92,7 @@
+ 
+ 	kfree(work->tr_buf);
+ 	kvfree(work->compress_buf);
+-	kvfree(work->request_buf);
++	kvfree(work->request_buf_base);
+ 	if (work->iov != work->iov_inline)
+ 		kfree(work->iov);
+ 
+diff --git a/fs/smb/server/ksmbd_work.h b/fs/smb/server/ksmbd_work.h
+--- a/fs/smb/server/ksmbd_work.h
++++ b/fs/smb/server/ksmbd_work.h
+@@ -36,7 +36,8 @@
+ 	struct ksmbd_session            *sess;
+ 	struct ksmbd_tree_connect       *tcon;
+ 
+-	/* Pointer to received SMB header */
++	/* Owning allocation and the current RFC1002 frame within it. */
++	void				*request_buf_base;
+ 	void                            *request_buf;
+ 	/*
+ 	 * MessageId and Command of the request, set under conn->request_lock
+diff --git a/fs/smb/server/server.c b/fs/smb/server/server.c
+--- a/fs/smb/server/server.c
++++ b/fs/smb/server/server.c
+@@ -540,6 +540,7 @@
+ 	}
+ 
+ 	work->conn = conn;
++	work->request_buf_base = conn->request_buf;
+ 	work->request_buf = conn->request_buf;
+ 	conn->request_buf = NULL;
+ 
+diff --git a/fs/smb/server/smb2pdu.c b/fs/smb/server/smb2pdu.c
+--- a/fs/smb/server/smb2pdu.c
++++ b/fs/smb/server/smb2pdu.c
+@@ -13949,8 +13949,13 @@
+ 	if (rc)
+ 		return rc;
+ 
+-	/* Drop the AEAD authentication tag from the inner RFC1002 frame. */
+-	memmove(buf + 4, iov[1].iov_base, original_msg_size);
++	/*
++	 * The authenticated payload is already in place. Reuse the last
++	 * four bytes of the consumed transform header for its RFC1002
++	 * length and keep the allocation base for kvfree().
++	 */
++	buf += sizeof(*tr_hdr);
++	work->request_buf = buf;
+ 	*(__be32 *)buf = cpu_to_be32(original_msg_size);
+ 
+ 	return rc;

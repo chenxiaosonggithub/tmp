@@ -1,0 +1,52 @@
+diff --git a/fs/smb/client/cached_dir.h b/fs/smb/client/cached_dir.h
+index fc756836da95..5da2f835087b 100644
+--- a/fs/smb/client/cached_dir.h
++++ b/fs/smb/client/cached_dir.h
+@@ -27,6 +27,7 @@ struct cached_dirents {
+ 	struct mutex de_mutex;
+ 	loff_t pos;		 /* Expected ctx->pos */
+ 	struct list_head entries;
++	struct cached_dirent *resume;	/* First entry left by dir_emit() */
+ 	/* accounting for cached entries in this directory */
+ 	unsigned long entries_count;
+ 	unsigned long bytes_used;
+diff --git a/fs/smb/client/readdir.c b/fs/smb/client/readdir.c
+index 5d335f12eb24..c8fdfa0cf098 100644
+--- a/fs/smb/client/readdir.c
++++ b/fs/smb/client/readdir.c
+@@ -877,7 +877,21 @@ static bool emit_cached_dirents(struct cached_dirents *cde,
+ 	struct cached_dirent *dirent;
+ 	bool rc;
+ 
+-	list_for_each_entry(dirent, &cde->entries, entry) {
++	lockdep_assert_held(&cde->de_mutex);
++
++	dirent = list_last_entry_or_null(&cde->entries, struct cached_dirent, entry);
++	if (!dirent || ctx->pos > dirent->pos)
++		return true;
++
++	/*
++	 * The list is complete and ordered by position.  A seek or another
++	 * reader may have moved us away from the saved position.
++	 */
++	dirent = cde->resume;
++	if (!dirent || ctx->pos != dirent->pos)
++		dirent = list_first_entry(&cde->entries, struct cached_dirent, entry);
++
++	list_for_each_entry_from(dirent, &cde->entries, entry) {
+ 		/*
+ 		 * Skip all early entries prior to the current lseek()
+ 		 * position.
+@@ -900,8 +914,10 @@ static bool emit_cached_dirents(struct cached_dirents *cde,
+ 		rc = dir_emit(ctx, dirent->name, dirent->namelen,
+ 			      dirent->fattr.cf_uniqueid,
+ 			      dirent->fattr.cf_dtype);
+-		if (!rc)
+-			return rc;
++		if (!rc) {
++			cde->resume = dirent;
++			return false;
++		}
+ 		ctx->pos++;
+ 	}
+ 	return true;

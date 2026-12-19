@@ -1,0 +1,94 @@
+diff --git a/fs/smb/server/ksmbd_work.c b/fs/smb/server/ksmbd_work.c
+index 33e930a..0bacaec 100644
+--- a/fs/smb/server/ksmbd_work.c
++++ b/fs/smb/server/ksmbd_work.c
+@@ -61,7 +61,6 @@ struct ksmbd_work *ksmbd_alloc_work_struct(void)
+ 		INIT_LIST_HEAD(&work->request_entry);
+ 		INIT_LIST_HEAD(&work->async_request_entry);
+ 		INIT_LIST_HEAD(&work->fp_entry);
+-		INIT_LIST_HEAD(&work->aux_read_list);
+ 		work->iov_alloc_cnt = ARRAY_SIZE(work->iov_inline);
+ 		work->iov = work->iov_inline;
+ 	}
+@@ -84,11 +83,13 @@ void ksmbd_free_work_struct(struct ksmbd_work *work)
+ 
+ 	kvfree(work->response_buf);
+ 
+-	list_for_each_entry_safe(ar, tmp, &work->aux_read_list, entry) {
++	for (ar = work->aux_read.next; ar; ar = tmp) {
++		tmp = ar->next;
+ 		ksmbd_free_read_buf(ar->buf, ar->folio);
+-		list_del(&ar->entry);
+ 		kfree(ar);
+ 	}
++	if (work->aux_read.buf)
++		ksmbd_free_read_buf(work->aux_read.buf, work->aux_read.folio);
+ 
+ 	kfree(work->tr_buf);
+ 	kvfree(work->compress_buf);
+@@ -223,19 +224,17 @@ int ksmbd_iov_pin_rsp_read(struct ksmbd_work *work, void *ib, int len,
+ 			   void *aux_buf, unsigned int aux_size,
+ 			   struct folio *folio)
+ {
+-	struct aux_read *ar = NULL;
+-	int need_iov_cnt = 1;
++	struct aux_read *ar = &work->aux_read;
+ 
+-	if (aux_size) {
+-		need_iov_cnt++;
+-		ar = kmalloc_obj(struct aux_read, KSMBD_DEFAULT_GFP);
++	if (ksmbd_reserve_iov(work, aux_size ? 2 : 1))
++		return -ENOMEM;
++
++	if (aux_size && ar->buf) {
++		ar = kmalloc_obj(*ar, KSMBD_DEFAULT_GFP);
+ 		if (!ar)
+ 			return -ENOMEM;
+-	}
+-
+-	if (ksmbd_reserve_iov(work, need_iov_cnt)) {
+-		kfree(ar);
+-		return -ENOMEM;
++		ar->next = work->aux_read.next;
++		work->aux_read.next = ar;
+ 	}
+ 
+ 	/* Plus rfc_length size on first iov */
+@@ -255,7 +254,6 @@ int ksmbd_iov_pin_rsp_read(struct ksmbd_work *work, void *ib, int len,
+ 
+ 		ar->buf = aux_buf;
+ 		ar->folio = folio;
+-		list_add(&ar->entry, &work->aux_read_list);
+ 	}
+ 
+ 	return 0;
+diff --git a/fs/smb/server/ksmbd_work.h b/fs/smb/server/ksmbd_work.h
+index ef9fd66..ed638b2 100644
+--- a/fs/smb/server/ksmbd_work.h
++++ b/fs/smb/server/ksmbd_work.h
+@@ -26,7 +26,7 @@ enum {
+ struct aux_read {
+ 	void *buf;
+ 	struct folio *folio;
+-	struct list_head entry;
++	struct aux_read *next;
+ };
+ 
+ /* one of these for every pending CIFS request at the connection */
+@@ -48,13 +48,14 @@ struct ksmbd_work {
+ 	/* Response buffer */
+ 	void                            *response_buf;
+ 
+-	struct list_head		aux_read_list;
++	/* Only compound replies can need more than one auxiliary buffer. */
++	struct aux_read			aux_read;
+ 
+ 	struct kvec			*iov;
++	struct kvec			iov_inline[KSMBD_WORK_INLINE_IOVS];
+ 	int				iov_alloc_cnt;
+ 	int				iov_cnt;
+ 	int				iov_idx;
+-	struct kvec			iov_inline[KSMBD_WORK_INLINE_IOVS];
+ 
+ 	/* Next cmd hdr in compound req buf*/
+ 	int                             next_smb2_rcv_hdr_off;

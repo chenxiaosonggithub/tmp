@@ -1,0 +1,35 @@
+total: 0 errors, 0 warnings, 0 checks, 48 lines checked
+
+/home/chenxiaosong/code/tmp/gnu-linux/smb/test/optimization/patches/decrypt-in-place.patch has no obvious style problems and is ready for submission.
+total: 0 errors, 0 warnings, 0 checks, 16 lines checked
+
+/home/chenxiaosong/code/tmp/gnu-linux/smb/test/optimization/patches/dequeue-wake.patch has no obvious style problems and is ready for submission.
+total: 0 errors, 0 warnings, 0 checks, 80 lines checked
+
+/home/chenxiaosong/code/tmp/gnu-linux/smb/test/optimization/patches/inline-aux.patch has no obvious style problems and is ready for submission.
+base
+<ksmbd_conn_try_dequeue_request>: 			1580c: R_X86_64_PLT32	__wake_up-0x4
+<ksmbd_conn_try_dequeue_request>: 			15897: R_X86_64_PLT32	__wake_up-0x4
+<ksmbd_iov_pin_rsp_read>: 			175e4: R_X86_64_PLT32	__kmalloc_cache_noprof-0x4
+<ksmbd_iov_pin_rsp_read>: 			1767b: R_X86_64_PLT32	__kmalloc_noprof-0x4
+<smb3_decrypt_req>: 			3d217: R_X86_64_PLT32	ksmbd_crypt_message-0x4
+<smb3_decrypt_req>: 			3d22c: R_X86_64_PLT32	memmove-0x4
+decrypt-in-place
+<ksmbd_conn_try_dequeue_request>: 			1581c: R_X86_64_PLT32	__wake_up-0x4
+<ksmbd_conn_try_dequeue_request>: 			158a7: R_X86_64_PLT32	__wake_up-0x4
+<ksmbd_iov_pin_rsp_read>: 			175f4: R_X86_64_PLT32	__kmalloc_cache_noprof-0x4
+<ksmbd_iov_pin_rsp_read>: 			1768b: R_X86_64_PLT32	__kmalloc_noprof-0x4
+<smb3_decrypt_req>: 			3d22c: R_X86_64_PLT32	ksmbd_crypt_message-0x4
+inline-aux
+<ksmbd_conn_try_dequeue_request>: 			1582c: R_X86_64_PLT32	__wake_up-0x4
+<ksmbd_conn_try_dequeue_request>: 			158b7: R_X86_64_PLT32	__wake_up-0x4
+<ksmbd_iov_pin_rsp_read>: 			17646: R_X86_64_PLT32	__kmalloc_noprof-0x4
+<ksmbd_iov_pin_rsp_read>: 			176e2: R_X86_64_PLT32	__kmalloc_cache_noprof-0x4
+<smb3_decrypt_req>: 			3d257: R_X86_64_PLT32	ksmbd_crypt_message-0x4
+<smb3_decrypt_req>: 			3d26c: R_X86_64_PLT32	memmove-0x4
+dequeue-wake
+<ksmbd_conn_try_dequeue_request>: 			15804: R_X86_64_PLT32	__wake_up-0x4
+<ksmbd_iov_pin_rsp_read>: 			175c4: R_X86_64_PLT32	__kmalloc_cache_noprof-0x4
+<ksmbd_iov_pin_rsp_read>: 			1765b: R_X86_64_PLT32	__kmalloc_noprof-0x4
+<smb3_decrypt_req>: 			3d1f7: R_X86_64_PLT32	ksmbd_crypt_message-0x4
+<smb3_decrypt_req>: 			3d20c: R_X86_64_PLT32	memmove-0x4

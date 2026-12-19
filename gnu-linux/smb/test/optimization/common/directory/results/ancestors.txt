@@ -1,0 +1,7 @@
+fcecfcd6597b15c01e1f1c8bea6b93135b863273
+ancestor 87d43ec024023d8653d1f602fa38e928fee8b8aa ksmbd: add request workqueue mode startup option
+ancestor 9dd730f5958cddf3267250c05cace31c68e873a9 workqueue: export attribute and sysfs setup helpers
+ancestor 6c7d3899eeac1e3725f1d892bc2c225f2584610e ksmbd: reset the server directly on startup failure
+ancestor 61318a4efa91630d2cbff9a44b8fc94e19565965 ksmbd: keep server in RESETTING until defaults are restored
+ancestor a8959be4e069b0c75c4038ef1840a9990b66e8a7 ksmbd: retain unsent READ pages on the TCP send queue
+ancestor 4bf2e24dda64987fa7c87d59475583959d88b1f8 ksmbd: send READ payloads with MSG_SPLICE_PAGES

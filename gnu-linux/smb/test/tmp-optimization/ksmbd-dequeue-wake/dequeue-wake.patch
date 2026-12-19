@@ -1,0 +1,22 @@
+diff --git a/fs/smb/server/connection.c b/fs/smb/server/connection.c
+index 9c54acf5e6b9..56db5e3dd43f 100644
+--- a/fs/smb/server/connection.c
++++ b/fs/smb/server/connection.c
+@@ -406,7 +406,7 @@ void ksmbd_conn_try_dequeue_request(struct ksmbd_work *work)
+ 	 */
+ 	smp_mb__after_atomic();
+ 	if (waitqueue_active(&conn->req_running_q))
+-		wake_up(&conn->req_running_q);
++		wake_up_all(&conn->req_running_q);
+ 
+ 	if (list_empty(&work->request_entry) &&
+ 	    list_empty(&work->async_request_entry))
+@@ -417,8 +417,6 @@ void ksmbd_conn_try_dequeue_request(struct ksmbd_work *work)
+ 	spin_unlock(&conn->request_lock);
+ 	if (work->asynchronous)
+ 		release_async_work(work);
+-
+-	wake_up_all(&conn->req_running_q);
+ }
+ 
+ static void ksmbd_conn_cancel_async_requests(struct ksmbd_conn *conn)

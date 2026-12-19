@@ -1,0 +1,2 @@
+Each cached ls and ls -U issued 3 getdents64 calls with a 1 MiB buffer
+No monitored client or server kernel warnings
