@@ -1,44 +1,20 @@
-From 9dda98152d263c8406df8b22aa5cedc651d9074b Mon Sep 17 00:00:00 2001
+From b0c104c2de5900a8640655e118ff0cda324fc2fa Mon Sep 17 00:00:00 2001
 From: ChenXiaoSong <chenxiaosong@kylinos.cn>
 Date: Sat, 19 Dec 2026 20:47:26 +0800
-Subject: [PATCH 2/2] smb: client: resume cached directory scans without
+Subject: [RFC PATCH] smb/client: resume cached directory scans without
  serializing readers
 
-Each getdents64() on a fully cached directory starts at the list
-head, skipping entries up to ctx->pos under de_mutex. Small buffers
-make the cost of a full scan quadratic. Even the final read at EOF
-walks the entire list.
+Each getdents64() call walks the cached list from the start while
+holding de_mutex.
 
-Remember the first entry that dir_emit() could not return and check
-the last position for EOF. Use the hint only when it is at or before
-the requested position. A seek or a competing reader can change the
-starting point but the existing position check still handles gaps.
-
-Stop accepting entries when the builder publishes the completed list.
-Check validity under de_mutex, then drop it before copying entries to
-userspace. Invalidation leaves the entries in place. Hold the tlink
-and cached fid through the walk and use READ_ONCE() and WRITE_ONCE()
-for the shared hint.
-
-With four processes repeatedly running ls on the same directory,
-median throughput rises from 151.30 to 283.75 scans/s. The median of
-the per-run 99th percentiles falls from 36.59 to 15.82 ms. Across ten
-pairs the geometric mean throughput gain is 85.13% for four readers
-and 8.02% for one reader.
-
-On x86-64 the hint adds one pointer per cached directory. There is
-no new per-open allocation.
-
-Memory Savings:
-
-  Allocation                  Before (B)  After (B)  Reduction
-  cached_fid                         440        448     -1.82%
-  cached_dirent                      168        168      0.00%
+Save the first entry that did not fit so the next call can resume
+there. The completed list is read-only, so readers can walk it in
+parallel without holding de_mutex.
 
 Key Test Steps:
 
   # Server (ksmbd exports /tmp/s_test on tmpfs as "test")
-  python: d = Path("/tmp/s_test/mf-bench")
+  python: d = Path("/tmp/s_test/dir-bench")
           d.mkdir()
           for i in range(32768):
               (d / f"{i:08d}").touch()
@@ -47,40 +23,33 @@ Key Test Steps:
   opts=vers=3.1.1,username=root,nosharesock,cache=none
   mount -t cifs "//$server_ip/test" /mnt -o "$opts"
   export LC_ALL=C
-  ls /mnt/mf-bench >/dev/null
-  ls -U /mnt/mf-bench >/dev/null
+  ls /mnt/dir-bench >/dev/null
+  ls -U /mnt/dir-bench >/dev/null
 
   # For getdents64, use the listed buffer size. In the mixed case
   # give each reader one of 4, 8, 12, 16, 24, 32, 48 and 64 KiB.
-  C program: int fd = open("/mnt/mf-bench", O_RDONLY | O_DIRECTORY);
+  C program: int fd = open("/mnt/dir-bench", O_RDONLY | O_DIRECTORY);
              while (syscall(SYS_getdents64, fd, buf, size) > 0)
                      /* consume records */;
              close(fd);
   umount /mnt
 
-  # Each reader repeated one operation for at least 11 seconds.
-  # Actual wall time per run ranged from 11.000 to 11.087 seconds.
-  # QUERY_DIRECTORY counts stayed constant during cached scans.
-  # The 4 KiB tests used separate boots, patched first.
-  # Other tests used balanced pairs.
-  # The table lists the number of timed runs per version.
-  # For each run, divide wall time by the total scans across all
-  # readers. Report the median seconds per 1,000 scans (s/1k).
-
 Test Results (two 4-vCPU VMs):
 
-  Operation  Readers  Runs  Before (s/1k)  After (s/1k)  Reduction
-  ls               1    10         24.247        22.482      7.28%
-  ls               4    10          6.609         3.524     46.68%
-  ls -U            1     6         13.955        12.583      9.83%
-  ls -U            4    10          2.423         1.758     27.44%
-  ls -U            8     6          2.502         1.756     29.82%
-  4 KiB            1     6         23.511         1.223     94.80%
-  4 KiB            4     6         25.026         0.725     97.10%
-  32 KiB           1     6          4.722         1.203     74.53%
-  32 KiB           4     6          5.334         0.362     93.21%
-  1 MiB            4     6          2.074         0.311     85.03%
-  mixed            8     6          6.482         0.505     92.21%
+  Operation  Readers  Runs  Before (scans/s)  After (scans/s)  Gain
+  ls         1        10    41.24             44.48            +7.85%
+  ls         4        10    151.30            283.75           +87.54%
+  ls -U      1        6     71.66             79.48            +10.90%
+  ls -U      4        10    412.84            568.90           +37.80%
+  ls -U      8        6     399.71            569.47           +42.47%
+  4 KiB      1        6     42.53             817.83           +1822.76%
+  4 KiB      4        6     39.96             1379.21          +3351.42%
+  32 KiB     1        6     211.92            831.51           +292.37%
+  32 KiB     4        6     187.49            2762.18          +1373.22%
+  1 MiB      4        6     482.15            3219.82          +567.80%
+  mixed      8        6     154.28            1981.71          +1184.47%
+
+Signed-off-by: ChenXiaoSong <chenxiaosong@kylinos.cn>
 ---
  fs/smb/client/cached_dir.h |  1 +
  fs/smb/client/readdir.c    | 46 ++++++++++++++++++++++++--------------
