@@ -1,0 +1,338 @@
+From be3709529ac596d12a69e7d174befb47f5bcc4a2 Mon Sep 17 00:00:00 2001
+From: ChenXiaoSong <chenxiaosong@kylinos.cn>
+Date: Sat, 19 Dec 2026 19:34:41 +0000
+Subject: [PATCH] tmp
+
+Signed-off-by: ChenXiaoSong <chenxiaosong@kylinos.cn>
+---
+ fs/smb/client/cached_dir.h |  2 +-
+ fs/smb/client/cifsfs.c     |  7 ++++++
+ fs/smb/client/cifsglob.h   | 20 ++++++++++++++++
+ fs/smb/client/file.c       |  8 ++++---
+ fs/smb/client/inode.c      |  4 ++--
+ fs/smb/client/ioctl.c      |  4 ++--
+ fs/smb/client/readdir.c    | 48 ++++++++++++++++++++++++--------------
+ 7 files changed, 67 insertions(+), 26 deletions(-)
+
+diff --git a/fs/smb/client/cached_dir.h b/fs/smb/client/cached_dir.h
+index 5da2f835087b..a7b36906fdaf 100644
+--- a/fs/smb/client/cached_dir.h
++++ b/fs/smb/client/cached_dir.h
+@@ -27,7 +27,7 @@ struct cached_dirents {
+ 	struct mutex de_mutex;
+ 	loff_t pos;		 /* Expected ctx->pos */
+ 	struct list_head entries;
+-	struct cached_dirent *resume;	/* First entry left by dir_emit() */
++	u64 generation;		/* Identifies this completed list */
+ 	/* accounting for cached entries in this directory */
+ 	unsigned long entries_count;
+ 	unsigned long bytes_used;
+diff --git a/fs/smb/client/cifsfs.c b/fs/smb/client/cifsfs.c
+index 9faba158f8b6..443750fe0201 100644
+--- a/fs/smb/client/cifsfs.c
++++ b/fs/smb/client/cifsfs.c
+@@ -1914,7 +1914,14 @@ const struct file_operations cifs_file_direct_nobrl_ops = {
+ 	.fallocate = cifs_fallocate,
+ };
+ 
++static int cifs_opendir(struct inode *inode, struct file *file)
++{
++	file->private_data = kzalloc_obj(struct cifs_dir_file);
++	return file->private_data ? 0 : -ENOMEM;
++}
++
+ const struct file_operations cifs_dir_ops = {
++	.open = cifs_opendir,
+ 	.iterate_shared = cifs_readdir,
+ 	.release = cifs_closedir,
+ 	.read    = generic_read_dir,
+diff --git a/fs/smb/client/cifsglob.h b/fs/smb/client/cifsglob.h
+index 3bfa9b1bacf5..e9d55ecfc605 100644
+--- a/fs/smb/client/cifsglob.h
++++ b/fs/smb/client/cifsglob.h
+@@ -1489,6 +1489,26 @@ struct cifsFileInfo {
+ 	char *symlink_target;
+ };
+ 
++/* Directory file->private_data. Only a cache miss needs a server search. */
++struct cifs_dir_file {
++	struct cifsFileInfo *search;
++	/* The VFS serializes iteration on a single open file. */
++	u64 generation;
++	struct cached_dirent *resume;
++};
++
++/* For operations shared by regular files and directories. */
++static inline struct cifsFileInfo *cifs_file_info(const struct file *file)
++{
++	if (S_ISDIR(file_inode(file)->i_mode)) {
++		struct cifs_dir_file *dir = file->private_data;
++
++		/* Pairs with publication in _initiate_cifs_search(). */
++		return dir ? smp_load_acquire(&dir->search) : NULL;
++	}
++	return file->private_data;
++}
++
+ struct cifs_io_parms {
+ 	__u16 netfid;
+ 	__u64 persistent_fid;	/* persist file id for smb2 */
+diff --git a/fs/smb/client/file.c b/fs/smb/client/file.c
+index e7ed1ad58f37..0803db508a8c 100644
+--- a/fs/smb/client/file.c
++++ b/fs/smb/client/file.c
+@@ -2089,13 +2089,16 @@ int cifs_closedir(struct inode *inode, struct file *file)
+ {
+ 	int rc = 0;
+ 	unsigned int xid;
+-	struct cifsFileInfo *cfile = file->private_data;
++	struct cifs_dir_file *dir = file->private_data;
++	struct cifsFileInfo *cfile = dir->search;
+ 	struct cifs_tcon *tcon;
+ 	struct TCP_Server_Info *server;
+ 	char *buf;
+ 
+ 	cifs_dbg(FYI, "Closedir inode = 0x%p\n", inode);
+ 
++	kfree(dir);
++	file->private_data = NULL;
+ 	if (cfile == NULL)
+ 		return rc;
+ 
+@@ -2131,8 +2134,7 @@ int cifs_closedir(struct inode *inode, struct file *file)
+ 	}
+ 
+ 	cifs_put_tlink(cfile->tlink);
+-	kfree(file->private_data);
+-	file->private_data = NULL;
++	kfree(cfile);
+ 	/* BB can we lock the filestruct while this is going on? */
+ 	free_xid(xid);
+ 	return rc;
+diff --git a/fs/smb/client/inode.c b/fs/smb/client/inode.c
+index 70f3a86014a5..0da754893ffa 100644
+--- a/fs/smb/client/inode.c
++++ b/fs/smb/client/inode.c
+@@ -3203,7 +3203,7 @@ cifs_setattr_unix(struct dentry *direntry, struct iattr *attrs)
+ 		goto out;
+ 
+ 	if (attrs->ia_valid & ATTR_FILE)
+-		open_file = attrs->ia_file->private_data;
++		open_file = cifs_file_info(attrs->ia_file);
+ 
+ 	full_path = build_path_from_dentry(direntry, page);
+ 	if (IS_ERR(full_path)) {
+@@ -3383,7 +3383,7 @@ cifs_setattr_nounix(struct dentry *direntry, struct iattr *attrs)
+ 		goto cifs_setattr_exit;
+ 
+ 	if (attrs->ia_valid & ATTR_FILE)
+-		cfile = attrs->ia_file->private_data;
++		cfile = cifs_file_info(attrs->ia_file);
+ 
+ 	full_path = build_path_from_dentry(direntry, page);
+ 	if (IS_ERR(full_path)) {
+diff --git a/fs/smb/client/ioctl.c b/fs/smb/client/ioctl.c
+index bb8808289a46..ff750fdf3faf 100644
+--- a/fs/smb/client/ioctl.c
++++ b/fs/smb/client/ioctl.c
+@@ -57,7 +57,7 @@ static long cifs_ioctl_query_info(unsigned int xid, struct file *filep,
+ 	if (tcon->ses->server->ops->ioctl_query_info)
+ 		rc = tcon->ses->server->ops->ioctl_query_info(
+ 				xid, tcon, cifs_sb, utf16_path,
+-				filep->private_data ? 0 : 1, p);
++				!cifs_file_info(filep), p);
+ 	else
+ 		rc = -EOPNOTSUPP;
+ 
+@@ -523,7 +523,7 @@ long cifs_ioctl(struct file *filep, unsigned int command, unsigned long arg)
+ 	struct smb3_key_debug_info pkey_inf;
+ 	int rc = -ENOTTY; /* strange error - but the precedent */
+ 	unsigned int xid;
+-	struct cifsFileInfo *pSMBFile = filep->private_data;
++	struct cifsFileInfo *pSMBFile = cifs_file_info(filep);
+ 	struct cifs_tcon *tcon;
+ 	struct tcon_link *tlink;
+ 	struct cifs_sb_info *cifs_sb;
+diff --git a/fs/smb/client/readdir.c b/fs/smb/client/readdir.c
+index 57fa65dc90cb..632119b52971 100644
+--- a/fs/smb/client/readdir.c
++++ b/fs/smb/client/readdir.c
+@@ -37,7 +37,7 @@ static void dump_cifs_file_struct(struct file *file, char *label)
+ 	struct cifsFileInfo *cf;
+ 
+ 	if (file) {
+-		cf = file->private_data;
++		cf = cifs_file_info(file);
+ 		if (cf == NULL) {
+ 			cifs_dbg(FYI, "empty cifs private file data\n");
+ 			return;
+@@ -359,15 +359,16 @@ _initiate_cifs_search(const unsigned int xid, struct file *file,
+ 		     const char *full_path)
+ {
+ 	struct cifs_sb_info *cifs_sb = CIFS_SB(file);
++	struct cifs_dir_file *dir = file->private_data;
+ 	struct tcon_link *tlink = NULL;
+ 	struct TCP_Server_Info *server;
+-	struct cifsFileInfo *cifsFile;
++	struct cifsFileInfo *cifsFile = dir->search;
+ 	struct cifs_tcon *tcon;
+ 	unsigned int sbflags;
+ 	__u16 search_flags;
+ 	int rc = 0;
+ 
+-	if (file->private_data == NULL) {
++	if (!cifsFile) {
+ 		tlink = cifs_sb_tlink(cifs_sb);
+ 		if (IS_ERR(tlink))
+ 			return PTR_ERR(tlink);
+@@ -378,11 +379,9 @@ _initiate_cifs_search(const unsigned int xid, struct file *file,
+ 			goto error_exit;
+ 		}
+ 		spin_lock_init(&cifsFile->file_info_lock);
+-		file->private_data = cifsFile;
+ 		cifsFile->tlink = cifs_get_tlink(tlink);
+ 		tcon = tlink_tcon(tlink);
+ 	} else {
+-		cifsFile = file->private_data;
+ 		tcon = tlink_tcon(cifsFile->tlink);
+ 	}
+ 
+@@ -431,6 +430,10 @@ _initiate_cifs_search(const unsigned int xid, struct file *file,
+ 		goto ffirst_retry;
+ 	}
+ error_exit:
++	if (tlink && cifsFile) {
++		/* Publish the new search to concurrent ioctl and setattr callers. */
++		smp_store_release(&dir->search, cifsFile);
++	}
+ 	cifs_put_tlink(tlink);
+ 	return rc;
+ }
+@@ -742,7 +745,7 @@ find_cifs_entry(const unsigned int xid, struct cifs_tcon *tcon, loff_t pos,
+ 	int pos_in_buf = 0;
+ 	loff_t first_entry_in_buffer;
+ 	loff_t index_to_find = pos;
+-	struct cifsFileInfo *cfile = file->private_data;
++	struct cifsFileInfo *cfile = cifs_file_info(file);
+ 	struct cifs_sb_info *cifs_sb = CIFS_SB(file);
+ 	struct TCP_Server_Info *server = tcon->ses->server;
+ 	/* check if index in the buffer */
+@@ -872,7 +875,7 @@ find_cifs_entry(const unsigned int xid, struct cifs_tcon *tcon, loff_t pos,
+ }
+ 
+ static void emit_cached_dirents(struct cached_dirents *cde,
+-				struct dir_context *ctx)
++				struct cifs_dir_file *dir, struct dir_context *ctx)
+ {
+ 	struct cached_dirent *dirent;
+ 	bool rc;
+@@ -882,10 +885,15 @@ static void emit_cached_dirents(struct cached_dirents *cde,
+ 		return;
+ 
+ 	/*
+-	 * Readers share the hint.  If a seek or another reader put it
+-	 * ahead of the requested position, restart at the head.
++	 * The cfid reference pins the list only for this call.  Check its
++	 * generation before using a cursor saved by a previous call, even
++	 * if a replacement cfid was allocated at the same address.
+ 	 */
+-	dirent = READ_ONCE(cde->resume);
++	if (dir->generation != cde->generation) {
++		dir->resume = NULL;
++		dir->generation = cde->generation;
++	}
++	dirent = dir->resume;
+ 	if (!dirent || ctx->pos < dirent->pos)
+ 		dirent = list_first_entry(&cde->entries, struct cached_dirent, entry);
+ 
+@@ -913,7 +921,7 @@ static void emit_cached_dirents(struct cached_dirents *cde,
+ 			      dirent->fattr.cf_uniqueid,
+ 			      dirent->fattr.cf_dtype);
+ 		if (!rc) {
+-			WRITE_ONCE(cde->resume, dirent);
++			dir->resume = dirent;
+ 			return;
+ 		}
+ 		ctx->pos++;
+@@ -934,6 +942,8 @@ static void update_cached_dirents_count(struct cached_dirents *cde,
+ static void finished_cached_dirents_count(struct cached_dirents *cde,
+ 					struct dir_context *ctx, struct file *file)
+ {
++	static atomic64_t generation = ATOMIC64_INIT(0);
++
+ 	if (cde->file != file)
+ 		return;
+ 	if (cde->is_valid || cde->is_failed)
+@@ -943,6 +953,7 @@ static void finished_cached_dirents_count(struct cached_dirents *cde,
+ 
+ 	/* No more entries may be appended once readers see this list. */
+ 	cde->file = NULL;
++	cde->generation = atomic64_inc_return(&generation);
+ 	cde->is_valid = 1;
+ }
+ 
+@@ -1023,7 +1034,8 @@ static int cifs_filldir(char *find_entry, struct file *file,
+ 			char *scratch_buf, unsigned int max_len,
+ 			char *end_of_smb, struct cached_fid *cfid)
+ {
+-	struct cifsFileInfo *file_info = file->private_data;
++	struct cifs_dir_file *dir = file->private_data;
++	struct cifsFileInfo *file_info = dir->search;
+ 	struct super_block *sb = file_inode(file)->i_sb;
+ 	struct cifs_sb_info *cifs_sb = CIFS_SB(sb);
+ 	struct cifs_dirent de = { NULL, };
+@@ -1118,7 +1130,8 @@ int cifs_readdir(struct file *file, struct dir_context *ctx)
+ 	int i;
+ 	struct tcon_link *tlink = NULL;
+ 	struct cifs_tcon *tcon;
+-	struct cifsFileInfo *cifsFile;
++	struct cifs_dir_file *dir = file->private_data;
++	struct cifsFileInfo *cifsFile = dir->search;
+ 	char *current_entry;
+ 	int num_to_fill = 0;
+ 	char *tmp_buf = NULL;
+@@ -1137,13 +1150,12 @@ int cifs_readdir(struct file *file, struct dir_context *ctx)
+ 		goto rddir2_exit;
+ 	}
+ 
+-	if (file->private_data == NULL) {
++	if (!cifsFile) {
+ 		tlink = cifs_sb_tlink(cifs_sb);
+ 		if (IS_ERR(tlink))
+ 			goto cache_not_found;
+ 		tcon = tlink_tcon(tlink);
+ 	} else {
+-		cifsFile = file->private_data;
+ 		tcon = tlink_tcon(cifsFile->tlink);
+ 	}
+ 
+@@ -1168,7 +1180,7 @@ int cifs_readdir(struct file *file, struct dir_context *ctx)
+ 	if (cfid->dirents.is_valid) {
+ 		mutex_unlock(&cfid->dirents.de_mutex);
+ 		if (dir_emit_dots(file, ctx))
+-			emit_cached_dirents(&cfid->dirents, ctx);
++			emit_cached_dirents(&cfid->dirents, dir, ctx);
+ 		goto rddir2_exit;
+ 	}
+ 	mutex_unlock(&cfid->dirents.de_mutex);
+@@ -1185,7 +1197,7 @@ int cifs_readdir(struct file *file, struct dir_context *ctx)
+ 	 * Ensure FindFirst doesn't fail before doing filldir() for '.' and
+ 	 * '..'. Otherwise we won't be able to notify VFS in case of failure.
+ 	 */
+-	if (file->private_data == NULL) {
++	if (!cifsFile) {
+ 		rc = initiate_cifs_search(xid, file, full_path);
+ 		cifs_dbg(FYI, "initiate cifs search rc %d\n", rc);
+ 		if (rc)
+@@ -1199,7 +1211,7 @@ int cifs_readdir(struct file *file, struct dir_context *ctx)
+ 		is in current search buffer?
+ 		if it before then restart search
+ 		if after then keep searching till find it */
+-	cifsFile = file->private_data;
++	cifsFile = dir->search;
+ 	if (cifsFile->srch_inf.endOfSearch) {
+ 		if (cifsFile->srch_inf.emptyDir) {
+ 			cifs_dbg(FYI, "End of search, empty dir\n");
+-- 
+2.56.1
+
