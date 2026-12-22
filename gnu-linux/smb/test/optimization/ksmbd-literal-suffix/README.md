@@ -4,9 +4,11 @@
 
 提交标题为 `smb/server: match literal suffixes directly in directory searches`。
 
-**普通 `*` 没有出现可重复的性能回退。** 已在 `for-ai` 上提交 [efbf1cac6a6d](0001-smb-server-match-literal-suffixes.patch)，父提交为 `fcecfcd6597b`。仅修改 `fs/smb/server/smb2pdu.c`。已比对实际测试 diff 和提交 diff，未改客户端。
+**普通 `*` 没有出现可重复的性能回退。** 已在 `for-ai` 上提交 [2ba58319eaad](0001-smb-server-match-literal-suffixes.patch)，父提交为 `fcecfcd6597b`。仅修改 `fs/smb/server/smb2pdu.c`。已比对实际测试 diff 和提交 diff，未改客户端。
 
 [提交说明](results/commit.txt) · [原始改动](ksmbd.patch) · [方法及复测步骤](methods.md) · [汇总 CSV](results/summary.csv) · [逐对差值](results/pairs.csv) · [逐样本耗时和 CPU](results/samples.csv) · [原始日志](results/logs/)
+
+提交说明按每批完整扫描次数除以实际秒数，分别取基线和优化版的吞吐中位数，按两版中位数的比值计算增幅。下表另列批次耗时与配对吞吐变化，配对变化使用逐对吞吐比的几何平均值。
 
 ## 普通星号枚举
 

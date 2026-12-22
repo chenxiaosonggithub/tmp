@@ -52,6 +52,16 @@ def check(folder, requested=None):
             raise ValueError(f"Unexpected tables in {folder}")
         for table in tables:
             compare(table, (out / table.name).read_bytes())
+        if folder == cifs and (archived / "4k").is_dir():
+            extra = out / "4k"
+            expected = archived / "4k"
+            for table in expected.glob("*.csv"):
+                (extra / table.name).unlink()
+            checked = check_output([sys.executable, "-B", folder / "scripts/summary4k.py", extra])
+            compare(expected / "check.log", checked)
+            for table in expected.glob("*.csv"):
+                compare(table, (extra / table.name).read_bytes())
+            print(checked.decode().strip())
         for script, filename in (("tables.py", "tables.md"), ("message.py", "commit.txt"),
                                  ("extra_checks.py", "extra_checks.log")):
             if (folder / "scripts" / script).is_file():

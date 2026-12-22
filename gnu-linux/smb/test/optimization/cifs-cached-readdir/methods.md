@@ -2,7 +2,7 @@
 
 ## 版本和模块
 
-基线为 `for-ai` 上的 `efbf1cac6a6dc07e0f49984b3f15b65301f03aef`。已包含上一轮的 ksmbd 后缀匹配优化。本轮两组都使用这一个服务端。客户端对照只改变 [client.patch](client.patch)，在[第四轮原型](history/mutex/client.patch)上调整首次构建的结束条件、遍历时的锁范围和恢复位置。
+复测基线为 `for-ai` 上的 `2ba58319eaad939f161ea9440199a12d88225cae`。原始测量使用 `efbf1cac6a6d`，两者的源码树相同，仅提交说明不同。[复测基线](results/base.txt)与[实测基线](results/tested-base.txt)分别记录，原始日志保持不变。已包含上一轮的 ksmbd 后缀匹配优化。本轮两组都使用这一个服务端。客户端对照只改变 [client.patch](client.patch)，在[第四轮原型](history/mutex/client.patch)上调整首次构建的结束条件、遍历时的锁范围和恢复位置。
 
 复现时从独立的干净基线工作区开始，先应用 diff，保证它是唯一的工作区改动。脚本假定当前目录为内核树根目录，`d` 为本次资料路径。用新的结果目录保存每次复测数据。
 
@@ -118,3 +118,106 @@ python3 -B "$d/scripts/message.py" "$r" >"$r/commit.txt"
 收集后再清理本次新建的 stage，按原状态关机并分离 tmux。仅复算已保存结果时运行 `python3 -B "$d/scripts/summary.py"`。
 
 已归档的环境检查还可用 `python3 -B "$d/scripts/extra_checks.py"` 复算，读取本轮实际保存的功能、跟踪和来宾收尾日志。
+
+## 4 KiB 独立补测
+
+本节可以独立复测。两个场景均使用 `scan dir4`，每个进程向 `getdents64` 提供 4,096 字节用户缓冲区。单进程与 4 进程各测 6 轮，每轮每进程至少 11 秒。每次重新装载模块并挂载后先预热，连续测两个场景，奇数轮先单进程，偶数轮先 4 进程。复用上文的目录、程序、挂载选项和完整性检查。
+
+### 分别构建和启动
+
+本次实测[目标版本](results/4k/resume-build.txt)为 `591d6f8bf5ad`，修改提交说明后源码树不变。基线为[第一父提交](results/4k/base-build.txt) `efbf1cac6a6d`。在干净内核仓库、原分支上记录 `orig_branch`、`orig_head`，将 `target` 设为归档的最新提交。每次复测使用新目录。以下命令在内核根目录执行。
+
+```bash
+d=/home/chenxiaosong/code/tmp/gnu-linux/smb/test/optimization/cifs-cached-readdir
+target=$(cat "$d/results/head.txt")
+parent=$(git rev-parse "$target^1")
+orig_branch=$(git branch --show-current)
+orig_head=$(git rev-parse HEAD)
+r=$(mktemp -d "$d/retest4k.XXXXXXXX")
+mkdir -p "$PWD/x86_64-build"
+stage=$(mktemp -d "$PWD/x86_64-build/smb-dir.XXXXXXXX")
+printf '%s\n' "$r" "$stage"
+```
+
+在 ai-build 终端设置同样的路径及提交变量。先设 `tag=resume`、`rev=$target`，完成该版本的所有测量并关机后才改用 `tag=base`、`rev=$parent`。每版都执行以下步骤。
+
+```bash
+set -o pipefail
+git diff --quiet && git diff --cached --quiet &&
+git checkout --detach "$rev" &&
+bash ../x86_64-build.sh all 2>&1 | tee "$r/$tag-build.log"
+printf 'build_rc=%s\n' "$?" | tee "$r/$tag-build.rc"
+```
+
+逐项核对配置、镜像、模块和安装日志，成功后在本地同一个内核目录设置对应的 `tag` 并执行以下命令。[准备脚本](scripts/prepare4k.sh)校验补丁和父提交，直接取本轮内核树内的模块。第二版复用相同的测试程序，逐字节比较内核配置及 ksmbd。两个版本各自的[优化版计划](results/4k/dir4-resume.plan)和[基线计划](results/4k/dir4-base.plan)按相同顺序执行。
+
+```bash
+set -o pipefail
+bash "$d/scripts/prepare4k.sh" "$stage" "$tag" | tee "$r/$tag-build.txt" &&
+cp "$stage/dir4-$tag.plan" "$r/"
+```
+
+### 每版双机运行
+
+按上文检查两台 start.sh、镜像、来宾身份和 9p。进入两台来宾的 `/tmp/9p/smb-dir.XXXXXXXX`，使用本轮 stage 的实际目录名，设置相同的 `tag`，记录原打印级别 `old`。仅在专用测试来宾上执行，确认原服务未运行、/tmp 为 tmpfs、无同名目录或挂载冲突。
+
+```bash
+# qemu98
+( source common.sh
+  mkdir /tmp/s_test
+  guest_log server
+  python3 -B fixture.py create
+  load_variant server-fixed
+  uname -r
+) >"logs/server-$tag.log" 2>&1
+
+# qemu99，服务端就绪后执行
+export SMB_SERVER=192.168.53.107
+read -rs -p 'Test share password ' PASSWD
+export PASSWD
+bash run.sh "dir4-$tag"
+unset PASSWD
+tail -1 "logs/dir4-$tag/client.log"   # exit=0
+```
+
+先确认客户端已卸载 /mnt 且无其他 CIFS 挂载。下面的收尾命令在每台来宾上各执行一次，先在客户端设 `role=client`，再在服务端设 `role=server`。检查收尾日志，遇到告警先检查原因。
+
+```bash
+( set -eo pipefail
+  if [[ $role == client ]]; then
+      rmmod cifs
+      echo unloaded
+  elif [[ $role == server ]]; then
+      systemctl stop ksmbd
+      rmmod ksmbd
+      sha256sum /usr/local/etc/ksmbd/ksmbd.conf
+      python3 -B fixture.py remove
+      rmdir /tmp/s_test
+  else
+      exit 2
+  fi
+  uname -r
+  dmesg | awk '/WARNING:|BUG:|Oops:|general protection fault|KASAN:|hung task|soft lockup|kernel panic|CIFS: VFS:.*(fail|error)/ {print; n++} END{print "kernel warning matches=" n+0}'
+  echo done
+) >"logs/cleanup-$role-$tag.log" 2>&1
+cat "logs/cleanup-$role-$tag.log"
+dmesg -n "$old"
+cd ~
+```
+
+完成两版后，在本地复制日志和复算。核对结果后在原编译终端执行 `git checkout "$orig_branch"` 并确认分支和 `orig_head` 均已恢复。
+
+```bash
+cp -r "$stage/logs" "$r/"
+python3 -B "$d/scripts/summary4k.py" "$r" | tee "$r/check.log"
+```
+
+[复算程序](scripts/summary4k.py)检查两版模块、目录项顺序、查询计数、每个读者的缓冲区和起止时间。提交说明按每轮所有读者完成的遍历总数除以实际秒数，分别取两版各 6 轮的吞吐中位数，再按两版中位数之比计算增幅。两个版本按固定顺序分别启动，不使用原 66 对交替测试的置信区间。归档的 4 KiB 数据单独保存在 [results/4k](results/4k/) 下，`message.py` 读取主测试结果目录下的 `4k/` 子目录合并生成提交说明。
+
+将本次补测并入一次新主测时，将 `main` 设为主测结果目录，确认其中还没有 `4k/`。使用完整副本以保留原始数据。
+
+```bash
+test -f "$main/summary.csv" && test ! -e "$main/4k" &&
+cp -r "$r" "$main/4k" &&
+python3 -B "$d/scripts/message.py" "$main" >"$main/commit.txt"
+```

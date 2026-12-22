@@ -1,0 +1,6 @@
+1 client-resume dir32-4 dir1m-4 mixed-8 dir32-1
+2 client-resume dir1m-4 dir32-4 mixed-8 dir32-1
+3 client-resume dir32-1 mixed-8 dir1m-4 dir32-4
+4 client-resume dir1m-4 dir32-1 dir32-4 mixed-8
+5 client-resume dir1m-4 mixed-8 dir32-4 dir32-1
+6 client-resume dir32-1 mixed-8 dir32-4 dir1m-4

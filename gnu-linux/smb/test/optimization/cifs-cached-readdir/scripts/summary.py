@@ -20,9 +20,10 @@ r = Path(sys.argv[1]) if len(sys.argv)>1 else d/"results"
 logs = r/"logs"
 ml = (r/"modules.log").read_text().splitlines()
 tools = (r/"tools.log").read_text() + (r/"repeat-tools.log").read_text() + (r/"single-tools.log").read_text()
-base = (d/"results/base.txt").read_text().strip()
+# The archived baseline and the reworded parent have identical trees.
+bases = {(d / "results" / name).read_text().strip() for name in ("base.txt", "tested-base.txt")}
 assert (r/"kernel.rc").read_text().strip() == "build_rc=0"
-assert base in ml
+assert bases.intersection(ml)
 assert any(l.startswith(sha256((d/"client.patch").read_bytes()).hexdigest()) for l in ml)
 for obj in ("cached_dir", "readdir"):
     hashes = [l.split()[0] for l in ml if l.endswith("/"+obj+".text")]

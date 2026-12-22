@@ -113,7 +113,8 @@ static void worker(int i, int ready[2], int go[2])
 		err(1, "redirect");
 	close(out);
 	r->pid = getpid();
-	r->size = !strcmp(mode, "mixed") ? mixed[i] : !strcmp(mode, "dir32") ? 32768 :
+	r->size = !strcmp(mode, "mixed") ? mixed[i] : !strcmp(mode, "dir4") ? 4096 :
+		  !strcmp(mode, "dir32") ? 32768 :
 		  !strcmp(mode, "dir1m") ? (1 << 20) : 0;
 	if (r->size && !(buf = malloc(r->size)))
 		err(1, "malloc");
@@ -159,7 +160,7 @@ int main(int argc, char **argv)
 	workers = atoi(argv[2]);
 	seconds = atoi(argv[3]);
 	if (workers < 1 || workers > MAX_WORKERS || seconds < 11 || seconds > 30 ||
-	    (strcmp(mode, "ls") && strcmp(mode, "lsU") &&
+	    (strcmp(mode, "ls") && strcmp(mode, "lsU") && strcmp(mode, "dir4") &&
 	     strcmp(mode, "dir32") && strcmp(mode, "dir1m") && strcmp(mode, "mixed")))
 		return 2;
 	results = mmap(NULL, sizeof(*results)*workers, PROT_READ | PROT_WRITE,

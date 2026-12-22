@@ -3,6 +3,7 @@
 """Write the measured medians only after successful validation."""
 from pathlib import Path
 import csv
+from statistics import median
 import sys
 
 d = Path(__file__).resolve().parents[1]
@@ -10,15 +11,24 @@ r = Path(sys.argv[1]) if len(sys.argv) > 1 else d / "results"
 with (r / "summary.csv").open() as f:
     data = {(row["fs"], row["case"]): row for row in csv.DictReader(f)
             if row["group"] == "ab"}
+with (r / "samples.csv").open() as f:
+    samples = [s for s in csv.DictReader(f) if s["group"] == "ab"]
 rows = []
 for fs, mode, case in (("tmpfs", "tmpfs", "all"), ("ext4", "ext4", "all"),
                        ("pinned", "tmpfs pin 1", "all"), ("pinmore", "tmpfs pin 2", "all"), ("tmpfs", "tmpfs", "pdf"),
                        ("ext4", "ext4", "pdf")):
     row = data[fs, case]
     pattern = "*" if case == "all" else "*.pdf"
-    before, after, reduction = (float(row[k]) for k in ("before_s", "after_s", "reduction_pct"))
-    rows.append(f"  {mode:<15}{pattern:<8}{row['pairs']:>5}{row['scans']:>7}"
-                f"{before:>12.3f}{after:>11.3f}{reduction:>10.2f}%")
+    rates = []
+    for tag in ("base", "suffix"):
+        batch = [s for s in samples if (s["fs"], s["case"], s["tag"]) == (fs, case, tag)]
+        assert len(batch) == int(row["pairs"])
+        assert all(s["scans"] == row["scans"] for s in batch)
+        rates.append(median(int(s["scans"]) * 1e9 / int(s["elapsed_ns"]) for s in batch))
+    before, after = rates
+    gain = 100 * (after / before - 1)
+    rows.append(f"  {mode:<12}{pattern:<7}{row['pairs']:>6}{row['scans']:>6}"
+                f"{before:>17.2f}{after:>16.2f}{gain:>+8.2f}%")
 main = data["tmpfs", "all"]
 diff, lo, hi = (float(main[k]) for k in ("paired_pct", "ci_low", "ci_high"))
 print("""smb/server: match literal suffixes directly in directory searches
@@ -82,12 +92,13 @@ Key Test Steps:
              wait_for(smb2_cmd_close_async(ctx, &c, result,
                                            (void *)CLOSE));
 
-  # Median seconds per batch of hot scans, with balanced run order.
+  # Each batch contains the listed number of complete scans.
+  # Run batches in balanced order and compare median scan rates.
   # Both pin runs use vCPU 2 for the client and server TCP thread.
   # For '*' on tmpfs the paired geometric mean scan rate changed by""")
 print(f"  # {diff:+.2f}% (95% CI {lo:+.2f}% to {hi:+.2f}%) over {main['pairs']} pairs.")
 print("""
 Test Results (two 4-vCPU VMs):
 
-  Mode           Pattern Pairs  Scans  Before (s)  After (s)  Reduction""")
+  Mode        Pattern Pairs Scans Before (scans/s) After (scans/s)     Gain""")
 print("\n".join(rows))

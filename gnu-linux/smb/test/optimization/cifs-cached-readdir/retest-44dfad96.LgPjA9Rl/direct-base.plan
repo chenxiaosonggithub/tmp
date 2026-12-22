@@ -1,0 +1,6 @@
+1 client-base dir32-4 dir1m-4 mixed-8 dir32-1
+2 client-base dir1m-4 dir32-4 mixed-8 dir32-1
+3 client-base dir32-1 mixed-8 dir1m-4 dir32-4
+4 client-base dir1m-4 dir32-1 dir32-4 mixed-8
+5 client-base dir1m-4 mixed-8 dir32-4 dir32-1
+6 client-base dir32-1 mixed-8 dir32-4 dir1m-4
