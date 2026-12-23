@@ -1,0 +1,165 @@
+From b776a84effa693ce98044de934f4a6642fa5448e Mon Sep 17 00:00:00 2001
+From: ChenXiaoSong <chenxiaosong@kylinos.cn>
+Date: Wed, 23 Dec 2026 06:00:49 +0800
+Subject: [PATCH 08/22] smb/client: resume short directory reads at the
+ unreported entry
+
+When a getdents64 buffer fills up partway through an SMB reply,
+find_cifs_entry() walks the same variable-length entries again
+from the start of the reply. With small reads this makes the total
+number of steps quadratic in the number of entries in a reply.
+
+Remember the offset of the entry that dir_emit() could not return
+and the number of records left, including that entry. Reuse them
+only for the matching position in the same open file and reply.
+Clear the hint before restarting the search or fetching another
+reply. Fall back to walking the buffer for other positions or if
+the offset cannot fit in 16 bits.
+
+Measure median complete scans per second in 18-second runs. Reboot
+both guests per build, then alternate module order on one boot.
+The smaller directory fits in one SMB reply. Rewinding it issues
+no new queries. The larger directory needs multiple replies.
+The 128-byte single-reply case improved by over 5% in every pair.
+The multi-reply case varied widely. In 12 additional pairs testing
+only that case, median throughput went from 300.28 to 317.25 scans
+per second (+5.65%). The table shows the original series.
+
+Key Test Steps:
+
+  # Server (ksmbd exports /tmp/s_test on tmpfs as "test")
+  python: for n in (128, 1024):
+              d = Path("/tmp/s_test") / str(n)
+              d.mkdir()
+              for i in range(n):
+                  (d / f"{i:08d}").touch()
+
+  # Client (CPU 1, CIFSMaxBufSize=16384)
+  opts=vers=3.1.1,username=root,nosharesock,nounix,serverino
+  opts=$opts,cache=strict,nohandlecache,iocharset=utf8,actimeo=600
+  mount -t cifs "//$server_ip/test" /mnt -o "$opts"
+  # Warm up with 32 scans for 128 files and 4 for 1024 files.
+  C program: fd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+             /* Repeat from lseek with the buffer sizes below. */
+             lseek(fd, 0, SEEK_SET);
+             while ((n = syscall(SYS_getdents64, fd, buf, size)) > 0)
+                     check_entries(buf, n);
+  umount /mnt
+
+Test Results (two 4-vCPU VMs):
+
+  Mode    Files / bytes  N  Before (scans/s)  After (scans/s)  Gain
+  reboot  128 / 128      7  18,313.68         23,252.20        +26.97%
+  reboot  128 / 512      7  28,530.83         32,640.22        +14.40%
+  reboot  128 / 4096     7  33,931.65         36,695.71        +8.15%
+  reboot  128 / 32768    7  35,405.95         37,353.75        +5.50%
+  reboot  1024 / 128     7  395.45            334.64           -15.38%
+  cross   128 / 128      8  18,979.11         23,156.03        +22.01%
+  cross   128 / 512      8  30,171.35         32,288.83        +7.02%
+  cross   128 / 4096     8  36,164.71         36,699.34        +1.48%
+  cross   128 / 32768    8  37,719.01         37,134.83        -1.55%
+  cross   1024 / 128     8  388.67            401.22           +3.23%
+---
+ fs/smb/client/cifsglob.h |  3 +++
+ fs/smb/client/readdir.c  | 30 ++++++++++++++++++++++++++----
+ 2 files changed, 29 insertions(+), 4 deletions(-)
+
+diff --git a/fs/smb/client/cifsglob.h b/fs/smb/client/cifsglob.h
+index 3bfa9b1bacf5..61292393bb37 100644
+--- a/fs/smb/client/cifsglob.h
++++ b/fs/smb/client/cifsglob.h
+@@ -1480,6 +1480,9 @@ struct cifsFileInfo {
+ 	bool reopen_fresh; /* durable handle gone: reopen opens afresh */
+ 	bool reopen_replay; /* reopen replays its last create */
+ 	int reopen_access; /* desired access of that create */
++	/* Offset from srch_entries_start and entries left after a short read. */
++	__u16 dirent_offset;
++	__u16 dirents_left;
+ 	struct cifs_search_info srch_inf;
+ 	struct work_struct oplock_break; /* work for oplock breaks */
+ 	struct work_struct put; /* work for the final part of _put */
+diff --git a/fs/smb/client/readdir.c b/fs/smb/client/readdir.c
+index 24eab21bf059..4127739d3fb4 100644
+--- a/fs/smb/client/readdir.c
++++ b/fs/smb/client/readdir.c
+@@ -769,6 +769,7 @@ find_cifs_entry(const unsigned int xid, struct cifs_tcon *tcon, loff_t pos,
+ 	if (((index_to_find < cfile->srch_inf.index_of_last_entry) &&
+ 	     is_dir_changed(file)) || (index_to_find < first_entry_in_buffer)) {
+ 		/* close and restart search */
++		cfile->dirents_left = 0;
+ 		cifs_dbg(FYI, "search backing up - close and restart search\n");
+ 		spin_lock(&cfile->file_info_lock);
+ 		if (server->ops->dir_needs_close(cfile)) {
+@@ -814,6 +815,7 @@ find_cifs_entry(const unsigned int xid, struct cifs_tcon *tcon, loff_t pos,
+ 	while ((index_to_find >= cfile->srch_inf.index_of_last_entry) &&
+ 	       (rc == 0) && !cfile->srch_inf.endOfSearch) {
+ 		cifs_dbg(FYI, "calling findnext2\n");
++		cfile->dirents_left = 0;
+ 		rc = server->ops->query_dir_next(xid, tcon, &cfile->fid,
+ 						 search_flags,
+ 						 &cfile->srch_inf);
+@@ -835,6 +837,15 @@ find_cifs_entry(const unsigned int xid, struct cifs_tcon *tcon, loff_t pos,
+ 			return smb_EIO(smb_eio_trace_null_pointers);
+ 		}
+ 
++		/* Retry the same entry without walking the buffer again. */
++		if (cfile->dirents_left &&
++		    index_to_find == cfile->srch_inf.index_of_last_entry - cfile->dirents_left) {
++			*current_entry = cfile->srch_inf.srch_entries_start +
++					 cfile->dirent_offset;
++			*num_to_ret = cfile->dirents_left;
++			return 0;
++		}
++
+ 		end_of_smb = cfile->srch_inf.ntwrk_buf_start +
+ 			server->ops->calc_smb_size(
+ 					cfile->srch_inf.ntwrk_buf_start);
+@@ -1076,13 +1087,14 @@ static bool cifs_dir_emit(struct dir_context *ctx,
+ static int cifs_filldir(char *find_entry, struct file *file,
+ 			struct dir_context *ctx,
+ 			char *scratch_buf, unsigned int max_len,
+-			char *end_of_smb, struct cached_fid *cfid)
++			char *end_of_smb, struct cached_fid *cfid, u16 left)
+ {
+ 	struct cifsFileInfo *file_info = file->private_data;
+ 	struct super_block *sb = file_inode(file)->i_sb;
+ 	struct cifs_sb_info *cifs_sb = CIFS_SB(sb);
+ 	struct cifs_dirent de = { NULL, };
+ 	struct cifs_fattr fattr;
++	size_t offset;
+ 	unsigned int sbflags;
+ 	struct qstr name;
+ 	int rc = 0;
+@@ -1161,8 +1173,18 @@ static int cifs_filldir(char *find_entry, struct file *file,
+ 
+ 	cifs_prime_dcache(file_dentry(file), &name, &fattr);
+ 
+-	return !cifs_dir_emit(ctx, name.name, name.len,
+-			      &fattr, cfid, file);
++	if (cifs_dir_emit(ctx, name.name, name.len, &fattr, cfid, file))
++		return 0;
++
++	/* Keep a hint for the next call without truncating large offsets. */
++	offset = find_entry - file_info->srch_inf.srch_entries_start;
++	if (offset <= U16_MAX) {
++		file_info->dirent_offset = offset;
++		file_info->dirents_left = left;
++	} else {
++		file_info->dirents_left = 0;
++	}
++	return 1;
+ }
+ 
+ 
+@@ -1316,7 +1338,7 @@ int cifs_readdir(struct file *file, struct dir_context *ctx)
+ 		 */
+ 		*tmp_buf = 0;
+ 		rc = cifs_filldir(current_entry, file, ctx,
+-				  tmp_buf, max_len, end_of_smb, cfid);
++				  tmp_buf, max_len, end_of_smb, cfid, num_to_fill - i);
+ 		if (rc) {
+ 			if (rc > 0)
+ 				rc = 0;
+-- 
+2.56.1
+

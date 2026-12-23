@@ -1,0 +1,250 @@
+From a471d7b663479da90ff1aa47cc1d8774ca3580b8 Mon Sep 17 00:00:00 2001
+From: ChenXiaoSong <chenxiaosong@kylinos.cn>
+Date: Wed, 23 Dec 2026 17:12:54 +0800
+Subject: [PATCH 19/22] smb/client: index cached directory handles by path
+
+Even with a complete dirent cache, each getdents64() looks up the
+directory handle by path. Walking all cached handles under
+cfid_list_lock repeats string comparisons for unrelated directories.
+
+Hash the path before taking the lock. Use 16 buckets per tree
+connection and check the length, hash and full path on a hit. Keep
+the list for iteration. Index opens in progress too, so a second
+open still sees the placeholder. Remove both links under the same
+lock whenever a handle leaves the active list.
+
+On two 4-vCPU QEMU guests, mount a ksmbd tmpfs share over SMB 3.1.1
+with cache=none and max_cached_dirs=128. Rotate over 96 open directories
+with four files each. Rewind, read with a 32 KiB buffer and check EOF.
+Check that no new directory queries occur after warm-up. Compare
+with a single short path as a control.
+
+Median scans per second, pinned to CPU 1, 12 s per run
+
+  Test         Runs       Before        After     Change
+  reboot shared   3     471975.5    1206733.6   +155.68%
+  reboot short    3    1247270.4    1268199.2     +1.68%
+  cross shared    2     476864.2    1207949.9   +153.31%
+  cross short     2    1293862.7    1282630.5     -0.87%
+
+Reboot both guests for each version, then alternate the two
+modules on the same boot in both orders (cross).
+
+OpenAI Codex helped identify the repeated scans, implement the
+change, run the benchmarks and prepare this message.
+---
+ fs/smb/client/cached_dir.c | 62 +++++++++++++++++++++++---------------
+ fs/smb/client/cached_dir.h |  6 +++-
+ 2 files changed, 42 insertions(+), 26 deletions(-)
+
+diff --git a/fs/smb/client/cached_dir.c b/fs/smb/client/cached_dir.c
+index 7c9bc73dd79a..fc12f09f2e40 100644
+--- a/fs/smb/client/cached_dir.c
++++ b/fs/smb/client/cached_dir.c
+@@ -6,6 +6,7 @@
+  */
+ 
+ #include <linux/namei.h>
++#include <linux/stringhash.h>
+ #include "cifsglob.h"
+ #include "cifsproto.h"
+ #include "../common/smb2status.h"
+@@ -24,15 +25,28 @@ struct cached_dir_dentry {
+ 	struct dentry *dentry;
+ };
+ 
++/* Only active entries, including opens in progress, are indexed. */
++static void remove_cached_dir(struct cached_fid *cfid)
++{
++	struct cached_fids *cfids = cfid->cfids;
++
++	lockdep_assert_held(&cfids->cfid_list_lock);
++	hash_del(&cfid->path_node);
++	list_del(&cfid->entry);
++	cfid->on_list = false;
++	cfids->num_entries--;
++}
++
+ static struct cached_fid *find_or_create_cached_dir(struct cached_fids *cfids,
+-						    const char *path,
++						    const char *path, u64 hashlen,
+ 						    bool lookup_only,
+ 						    __u32 max_cached_dirs)
+ {
+ 	struct cached_fid *cfid;
+ 
+-	list_for_each_entry(cfid, &cfids->entries, entry) {
+-		if (!strcmp(cfid->path, path)) {
++	hash_for_each_possible(cfids->paths, cfid, path_node, hashlen_hash(hashlen)) {
++		if (cfid->path_hashlen == hashlen &&
++		    !memcmp(cfid->path, path, hashlen_len(hashlen))) {
+ 			/*
+ 			 * If it doesn't have a lease it is either not yet
+ 			 * fully cached or it may be in the process of
+@@ -54,9 +68,11 @@ static struct cached_fid *find_or_create_cached_dir(struct cached_fids *cfids,
+ 	if (cfid == NULL) {
+ 		return NULL;
+ 	}
++	cfid->path_hashlen = hashlen;
+ 	cfid->cfids = cfids;
+ 	cfids->num_entries++;
+ 	list_add(&cfid->entry, &cfids->entries);
++	hash_add(cfids->paths, &cfid->path_node, hashlen_hash(hashlen));
+ 	cfid->on_list = true;
+ 	kref_get(&cfid->refcount);
+ 	/*
+@@ -155,6 +171,7 @@ int open_cached_dir(unsigned int xid, struct cifs_tcon *tcon,
+ 	struct cached_fid *cfid;
+ 	struct cached_fids *cfids;
+ 	const char *npath;
++	u64 hashlen;
+ 	int retries = 0, cur_sleep = 0;
+ 	__le32 lease_flags = 0;
+ 
+@@ -170,6 +187,9 @@ int open_cached_dir(unsigned int xid, struct cifs_tcon *tcon,
+ 	if (cfids == NULL)
+ 		return -EOPNOTSUPP;
+ 
++	/* Avoid comparing shared path prefixes repeatedly under cfid_list_lock. */
++	hashlen = hashlen_string(cfids, path);
++
+ replay_again:
+ 	/* reinitialize for possible replay */
+ 	flags = 0;
+@@ -180,7 +200,8 @@ int open_cached_dir(unsigned int xid, struct cifs_tcon *tcon,
+ 		return smb_EIO(smb_eio_trace_no_lease_key);
+ 
+ 	spin_lock(&cfids->cfid_list_lock);
+-	cfid = find_or_create_cached_dir(cfids, path, lookup_only, tcon->max_cached_dirs);
++	cfid = find_or_create_cached_dir(cfids, path, hashlen, lookup_only,
++					 tcon->max_cached_dirs);
+ 	if (cfid == NULL) {
+ 		spin_unlock(&cfids->cfid_list_lock);
+ 		return -ENOENT;
+@@ -409,11 +430,8 @@ int open_cached_dir(unsigned int xid, struct cifs_tcon *tcon,
+ out:
+ 	if (rc) {
+ 		spin_lock(&cfids->cfid_list_lock);
+-		if (cfid->on_list) {
+-			list_del(&cfid->entry);
+-			cfid->on_list = false;
+-			cfids->num_entries--;
+-		}
++		if (cfid->on_list)
++			remove_cached_dir(cfid);
+ 		if (cfid->has_lease) {
+ 			/*
+ 			 * We are guaranteed to have two references at this
+@@ -480,11 +498,8 @@ __releases(&cfid->cfids->cfid_list_lock)
+ 
+ 	lockdep_assert_held(&cfid->cfids->cfid_list_lock);
+ 
+-	if (cfid->on_list) {
+-		list_del(&cfid->entry);
+-		cfid->on_list = false;
+-		cfid->cfids->num_entries--;
+-	}
++	if (cfid->on_list)
++		remove_cached_dir(cfid);
+ 	dentry = cfid->dentry;
+ 	cfid->dentry = NULL;
+ 	if (dentry) {
+@@ -664,10 +679,9 @@ void invalidate_all_cached_dirs(struct cifs_tcon *tcon, bool sync)
+ 	 */
+ 	spin_lock(&cfids->cfid_list_lock);
+ 	list_for_each_entry_safe(cfid, q, &cfids->entries, entry) {
+-		list_move(&cfid->entry, &cfids->dying);
+-		cfids->num_entries--;
++		remove_cached_dir(cfid);
++		list_add(&cfid->entry, &cfids->dying);
+ 		cfid->is_open = false;
+-		cfid->on_list = false;
+ 		if (cfid->has_lease) {
+ 			/*
+ 			 * The lease was never cancelled from the server,
+@@ -749,9 +763,7 @@ bool cached_dir_lease_break(struct cifs_tcon *tcon, __u8 lease_key[16])
+ 			 * We found a lease remove it from the list
+ 			 * so no threads can access it.
+ 			 */
+-			list_del(&cfid->entry);
+-			cfid->on_list = false;
+-			cfids->num_entries--;
++			remove_cached_dir(cfid);
+ 
+ 			queue_work(cfid_put_wq, &cfid->put_work);
+ 			spin_unlock(&cfids->cfid_list_lock);
+@@ -835,9 +847,8 @@ static void cfids_laundromat_worker(struct work_struct *work)
+ 	list_for_each_entry_safe(cfid, q, &cfids->entries, entry) {
+ 		if (cfid->last_access_time &&
+ 		    time_after(jiffies, cfid->last_access_time + HZ * dir_cache_timeout)) {
+-			cfid->on_list = false;
+-			list_move(&cfid->entry, &entry);
+-			cfids->num_entries--;
++			remove_cached_dir(cfid);
++			list_add(&cfid->entry, &entry);
+ 			if (cfid->has_lease) {
+ 				/*
+ 				 * Our lease has not yet been cancelled from the
+@@ -884,6 +895,7 @@ struct cached_fids *init_cached_dirs(void)
+ 		return NULL;
+ 	spin_lock_init(&cfids->cfid_list_lock);
+ 	INIT_LIST_HEAD(&cfids->entries);
++	hash_init(cfids->paths);
+ 	INIT_LIST_HEAD(&cfids->dying);
+ 
+ 	INIT_DELAYED_WORK(&cfids->laundromat_work, cfids_laundromat_worker);
+@@ -912,9 +924,9 @@ void free_cached_dirs(struct cached_fids *cfids)
+ 
+ 	spin_lock(&cfids->cfid_list_lock);
+ 	list_for_each_entry_safe(cfid, q, &cfids->entries, entry) {
+-		cfid->on_list = false;
++		remove_cached_dir(cfid);
+ 		cfid->is_open = false;
+-		list_move(&cfid->entry, &entry);
++		list_add(&cfid->entry, &entry);
+ 	}
+ 	list_for_each_entry_safe(cfid, q, &cfids->dying, entry) {
+ 		cfid->on_list = false;
+diff --git a/fs/smb/client/cached_dir.h b/fs/smb/client/cached_dir.h
+index 8d943823dae8..1dee877796e0 100644
+--- a/fs/smb/client/cached_dir.h
++++ b/fs/smb/client/cached_dir.h
+@@ -8,6 +8,7 @@
+ #ifndef _CACHED_DIR_H
+ #define _CACHED_DIR_H
+ 
++#include <linux/hashtable.h>
+ 
+ struct cached_dirent {
+ 	struct list_head entry;
+@@ -35,9 +36,11 @@ struct cached_dirents {
+ };
+ 
+ struct cached_fid {
++	struct hlist_node path_node;
+ 	struct list_head entry;
+ 	struct cached_fids *cfids;
+ 	const char *path;
++	u64 path_hashlen;
+ 	bool has_lease;
+ 	bool is_open;
+ 	bool on_list;
+@@ -59,13 +62,14 @@ struct cached_fid {
+ /* default MAX_CACHED_FIDS is 16 */
+ struct cached_fids {
+ 	/* Must be held when:
+-	 * - accessing the cfids->entries list
++	 * - accessing the cfids->entries list and its path index
+ 	 * - accessing the cfids->dying list
+ 	 */
+ 	spinlock_t cfid_list_lock;
+ 	int num_entries;
+ 	struct list_head entries;
+ 	struct list_head dying;
++	DECLARE_HASHTABLE(paths, 4);
+ 	struct delayed_work laundromat_work;
+ 	/* aggregate accounting for all cached dirents under this tcon */
+ 	atomic_long_t total_dirents_entries;
+-- 
+2.56.1
+

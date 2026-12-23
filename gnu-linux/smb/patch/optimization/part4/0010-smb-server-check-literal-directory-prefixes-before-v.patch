@@ -1,0 +1,115 @@
+From c304a1342e3cbd06859830b0d91e47f9c390de44 Mon Sep 17 00:00:00 2001
+From: ChenXiaoSong <chenxiaosong@kylinos.cn>
+Date: Wed, 23 Dec 2026 07:50:48 +0800
+Subject: [PATCH 10/22] smb/server: check literal directory prefixes before
+ veto rules
+
+For a query such as "project-01-*", __query_dir() runs the veto
+list against every name before trying the search pattern. A single
+trailing star allows a direct prefix check, including when the star
+matches no bytes.
+
+Use the existing literal prefix check even when there is no suffix.
+Skip the suffix comparison in this case. A matching name must still
+pass the veto check. Keep the general matcher for a prefix with
+wildcards and leave the standalone "*" path alone.
+
+Measure median complete scans per second over 20-second runs. Boot
+both guests per build, then alternate module order on one boot.
+Only the first query has a literal prefix and a trailing star.
+It returns 405 of 20,000 files.
+One pair was restarted after a connection timeout during setup.
+
+Key Test Steps:
+
+  # Server (ksmbd exports /tmp/s_test on tmpfs as "test")
+  # Set veto files to the concatenation of these strings.
+  rules='/*.bak/*.tmp/*.swp/*.part/*.private.pdf/draft-?.pdf/'
+  rules=$rules'*internal*.pdf/secret.pdf/Thumbs.db/.DS_Store/'
+  python: d = Path("/tmp/s_test/dir-bench")
+          d.mkdir()
+          ext = {0: "pdf", 25: "private.pdf", 50: "PRIVATE.pdf",
+                 75: "TMP", 10: "bak", 30: "tmp", 40: "swp", 60: "part"}
+          for i in range(20000):
+              s = ext.get(i % 100, ("jpg", "csv", "xlsx", "txt")[i%4])
+              n = f"project-{i%47:02d}-2026-12-{1+i%28:02d}-"
+              (d / f"{n}report-revision-{i:06d}.{s}").touch()
+
+  # Client (libsmb2, six warm-up scans per sample)
+  C program: smb2_set_version(ctx, SMB2_VERSION_0311);
+             smb2_connect_share(ctx, server, "test", "root");
+             o.name = "dir-bench";
+             o.desired_access = SMB2_GENERIC_READ;
+             o.create_options = SMB2_FILE_DIRECTORY_FILE;
+             o.create_disposition = SMB2_FILE_OPEN;
+             wait_for(smb2_cmd_create_async(ctx, &o, result,
+                                            (void *)OPEN));
+             q.file_information_class =
+                     SMB2_FILE_ID_FULL_DIRECTORY_INFORMATION;
+             q.name = pattern;
+             q.output_buffer_length = 65536;
+             memcpy(q.file_id, fid, sizeof(fid));
+             /* Repeat until NO_MORE_FILES. */
+             wait_for(smb2_cmd_query_directory_async(ctx, &q,
+                                                     result,
+                                                     (void *)QUERY));
+             memcpy(c.file_id, fid, sizeof(fid));
+             wait_for(smb2_cmd_close_async(ctx, &c, result,
+                                           (void *)CLOSE));
+
+Test Results (two 4-vCPU VMs):
+
+  Mode    Pattern       N  Before (scans/s)  After (scans/s)  Gain
+  reboot  project-01-*  6  137.47            210.98           +53.48%
+  reboot  project-0?-*  6  69.92             68.23            -2.42%
+  reboot  *.pdf         6  206.72            210.67           +1.91%
+  reboot  *             6  20.43             21.33            +4.39%
+  cross   project-01-*  8  136.25            200.20           +46.94%
+  cross   project-0?-*  8  69.19             66.48            -3.91%
+  cross   *.pdf         8  201.56            200.75           -0.40%
+  cross   *             8  20.54             20.35            -0.95%
+---
+ fs/smb/server/smb2pdu.c | 11 ++++++-----
+ 1 file changed, 6 insertions(+), 5 deletions(-)
+
+diff --git a/fs/smb/server/smb2pdu.c b/fs/smb/server/smb2pdu.c
+index 0de97ff9f611..82e4d3735f73 100644
+--- a/fs/smb/server/smb2pdu.c
++++ b/fs/smb/server/smb2pdu.c
+@@ -7068,7 +7068,7 @@ static bool __query_dir(struct dir_context *ctx, const char *name, int namlen,
+ 	if (name_is_dot_dotdot(name, namlen))
+ 		return true;
+ 	d_info->num_scan++;
+-	if (priv->suffix_len) {
++	if (priv->suffix_len || priv->literal_prefix) {
+ 		int prefix = priv->literal_prefix ? priv->prefix_len : 0;
+ 		int suffix = priv->suffix_len;
+ 		const char *pattern = priv->search_pattern;
+@@ -7083,7 +7083,7 @@ static bool __query_dir(struct dir_context *ctx, const char *name, int namlen,
+ 		if (priv->suffix_has_qmark) {
+ 			if (!match_pattern(name_tail, suffix, tail))
+ 				return true;
+-		} else if (strncasecmp(name_tail, tail, suffix)) {
++		} else if (suffix && strncasecmp(name_tail, tail, suffix)) {
+ 			return true;
+ 		}
+ 	}
+@@ -7282,11 +7282,12 @@ int smb2_query_dir(struct ksmbd_work *work)
+ 	query_dir_private.info_level		= req->FileInformationClass;
+ 	/*
+ 	 * The suffix after the last '*' has a fixed length because
+-	 * match_pattern() consumes one byte per '?'. A wildcard in
+-	 * the prefix still requires a full match.
++	 * match_pattern() consumes one byte per '?'. A literal prefix
++	 * alone also suffices for a trailing '*'. A wildcard in the
++	 * prefix still requires a full match.
+ 	 */
+ 	wildcard = strrchr(srch_ptr, '*');
+-	if (wildcard && wildcard[1]) {
++	if (wildcard && (wildcard[1] || wildcard != srch_ptr)) {
+ 		query_dir_private.prefix_len = wildcard - srch_ptr;
+ 		query_dir_private.suffix_len = strlen(wildcard + 1);
+ 		query_dir_private.suffix_has_qmark = strchr(wildcard + 1, '?');
+-- 
+2.56.1
+

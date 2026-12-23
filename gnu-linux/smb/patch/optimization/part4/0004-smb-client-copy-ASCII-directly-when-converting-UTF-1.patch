@@ -1,0 +1,94 @@
+From 7ab2a1ac144c67a5214b619696f9334cf4f1562d Mon Sep 17 00:00:00 2001
+From: ChenXiaoSong <chenxiaosong@kylinos.cn>
+Date: Wed, 23 Dec 2026 03:08:30 +0800
+Subject: [PATCH 04/22] smb/client: copy ASCII directly when converting UTF-16
+ names to UTF-8
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+For every character cifs_from_utf16() prepares up to two more UTF-16
+code units and goes through the NLS encoder. For ASCII on a UTF-8
+mount the output is just the low byte of the current code unit.
+Neither of the private-use mappings changes these characters.
+
+Check the full little-endian code unit after testing for NUL and
+emit one byte if there is space before the terminator. Keep the
+existing conversion for non-ASCII characters and other codepages.
+
+Measure median complete scans per second in 18-second runs. Reboot
+both guests per build, then alternate module order on one boot.
+Rewind an open directory to decode the same reply again. Check
+that QueryDirectories stays unchanged. The network case opens the
+directory anew for each scan and issues fresh requests.
+
+Key Test Steps:
+
+  # Server (ksmbd exports /tmp/s_test on tmpfs as "test")
+  python: long = "engineering-data-" * 13 + "report-v01.txt"
+          mixed = "项目-Résumé-" * 14 + "测试.txt"
+          for name, tail in [("Long", long), ("Short", "doc.txt"),
+                             ("Mixed", mixed), ("Network", long)]:
+              d = Path("/tmp/s_test") / name
+              d.mkdir()
+              for i in range(512 if name == "Network" else 16):
+                  (d / f"{i:04d}-{tail}").touch()
+
+  # Client (CPU 1, 64 warm-up scans or 4 for Network)
+  opts=vers=3.1.1,username=root,nosharesock,nounix,cache=strict
+  opts=$opts,nohandlecache,iocharset=utf8,actimeo=600
+  mount -t cifs "//$server_ip/test" /mnt -o "$opts"
+  C program: fd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+             /* Repeat from open for Network, else from lseek. */
+             if (!network)
+                     lseek(fd, 0, SEEK_SET);
+             while (syscall(SYS_getdents64, fd, buf, 32768) > 0)
+                     check_entries(buf);
+             if (network)
+                     close(fd);
+  umount /mnt
+
+Test Results (two 4-vCPU VMs):
+
+  Mode    Names    N  Before (scans/s)  After (scans/s)  Gain
+  reboot  Long     7  13,904.66         74,490.73        +435.72%
+  reboot  Short    7  137,842.48        234,417.61       +70.06%
+  reboot  Mixed    7  18,998.27         34,892.02        +83.66%
+  reboot  Network  7  128.20            258.89           +101.95%
+  cross   Long     8  13,516.66         74,560.31        +451.62%
+  cross   Short    8  137,931.93        234,789.93       +70.22%
+  cross   Mixed    8  19,309.02         36,019.72        +86.54%
+  cross   Network  8  115.53            235.27           +103.65%
+---
+ fs/smb/client/cifs_unicode.c | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/fs/smb/client/cifs_unicode.c b/fs/smb/client/cifs_unicode.c
+index 264595633b1e..aadd77b98c30 100644
+--- a/fs/smb/client/cifs_unicode.c
++++ b/fs/smb/client/cifs_unicode.c
+@@ -167,6 +167,7 @@ cifs_from_utf16(char *to, const __le16 *from, int tolen, int fromlen,
+ 	int outlen = 0;
+ 	int nullsize = nls_nullsize(codepage);
+ 	int fromwords = fromlen / 2;
++	bool utf8 = !strcmp(codepage->charset, "utf8");
+ 	char tmp[NLS_MAX_CHARSET_SIZE];
+ 	__u16 ftmp[3];		/* ftmp[3] = 3array x 2bytes = 6bytes UTF-16 */
+ 
+@@ -182,6 +183,13 @@ cifs_from_utf16(char *to, const __le16 *from, int tolen, int fromlen,
+ 		ftmp[0] = get_unaligned_le16(&from[i]);
+ 		if (ftmp[0] == 0)
+ 			break;
++		/* Neither SFM nor SFU remaps ASCII on the way from UTF-16. */
++		if (utf8 && ftmp[0] < 0x80) {
++			if (outlen >= tolen - nullsize)
++				break;
++			to[outlen++] = ftmp[0];
++			continue;
++		}
+ 		if (i + 1 < fromwords)
+ 			ftmp[1] = get_unaligned_le16(&from[i + 1]);
+ 		else
+-- 
+2.56.1
+

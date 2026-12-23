@@ -1,0 +1,98 @@
+From 811a21f838fabe7477c123e3b505429a21fa15cc Mon Sep 17 00:00:00 2001
+From: ChenXiaoSong <chenxiaosong@kylinos.cn>
+Date: Wed, 23 Dec 2026 04:23:03 +0800
+Subject: [PATCH 06/22] smb/client: skip the path buffer for readdir at the
+ share root
+
+cifs_readdir() allocates a PATH_MAX buffer and builds a path even
+when the directory entries are already cached. At the superblock
+root, build_path_from_dentry() strips the only slash and returns
+an empty string unless a mount or DFS prefix is needed.
+
+Use an empty path directly in that case. Compare the dentry with
+s_root so a mount rooted at a subdirectory still goes through the
+normal path builder. Check the same prefix flags as the builder.
+Leave XID accounting and directory handle lookup unchanged.
+
+Measure median complete scans per second over 18-second runs. Boot
+both guests per build, then alternate module order on one boot.
+Check that the directory cache has four entries and the number of
+QUERY_DIRECTORY requests stays constant during each sample.
+
+Key Test Steps:
+
+  # Server (ksmbd exports an empty /tmp/s_test on tmpfs as "test")
+  cd /tmp/s_test
+  mkdir -p sub-test/end-test
+  for n in 01 02 03; do
+      echo "cifs share-root enumeration test /root-f$n" > root-f$n
+      echo "cifs share-root enumeration test sub-test/leaf-f$n" \
+          > sub-test/leaf-f$n
+  done
+
+  # Client (CPU 1, 32 warm-up scans, child is /mnt/sub-test)
+  opts=vers=3.1.1,username=root,nosharesock,nounix,cache=none
+  opts=$opts,iocharset=utf8,actimeo=600
+  mount -t cifs "//$server_ip/test" /mnt -o "$opts"
+  C program: fd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+             /* Rewind a held fd or repeat from open. */
+             if (!reopen)
+                     lseek(fd, 0, SEEK_SET);
+             n = syscall(SYS_getdents64, fd, buf, 32768);
+             assert(n == 176 && !memcmp(buf, reference, n));
+             assert(!syscall(SYS_getdents64, fd, buf, 32768));
+             if (reopen)
+                     close(fd);
+  umount /mnt
+
+Test Results (two 4-vCPU VMs):
+
+  Mode    Directory      N  Before (scans/s)  After (scans/s)  Gain
+  reboot  Root, rewind   8  1,344,581         1,504,289        +11.88%
+  reboot  Root, open     8  720,674           773,408          +7.32%
+  reboot  Child, rewind  8  1,289,557         1,292,937        +0.26%
+  cross   Root, rewind   8  1,351,455         1,515,034        +12.10%
+  cross   Root, open     8  723,805           776,575          +7.29%
+  cross   Child, rewind  8  1,291,058         1,293,188        +0.16%
+---
+ fs/smb/client/readdir.c | 19 +++++++++++++------
+ 1 file changed, 13 insertions(+), 6 deletions(-)
+
+diff --git a/fs/smb/client/readdir.c b/fs/smb/client/readdir.c
+index eb89a73e8585..24eab21bf059 100644
+--- a/fs/smb/client/readdir.c
++++ b/fs/smb/client/readdir.c
+@@ -1179,17 +1179,24 @@ int cifs_readdir(struct file *file, struct dir_context *ctx)
+ 	char *tmp_buf = NULL;
+ 	char *end_of_smb;
+ 	unsigned int max_len;
+-	const char *full_path;
+-	void *page = alloc_dentry_path();
++	const char *full_path = "";
++	void *page = NULL;
+ 	struct cached_fid *cfid = NULL;
+ 	struct cifs_sb_info *cifs_sb = CIFS_SB(file);
++	struct dentry *dentry = file_dentry(file);
+ 
+ 	xid = get_xid();
+ 
+-	full_path = build_path_from_dentry(file_dentry(file), page);
+-	if (IS_ERR(full_path)) {
+-		rc = PTR_ERR(full_path);
+-		goto rddir2_exit;
++	/* The share root has an empty path unless a prefix is needed. */
++	if (dentry != dentry->d_sb->s_root ||
++	    (cifs_sb_flags(cifs_sb) & CIFS_MOUNT_USE_PREFIX_PATH) ||
++	    (cifs_sb_master_tcon(cifs_sb)->Flags & SMB_SHARE_IS_IN_DFS)) {
++		page = alloc_dentry_path();
++		full_path = build_path_from_dentry(dentry, page);
++		if (IS_ERR(full_path)) {
++			rc = PTR_ERR(full_path);
++			goto rddir2_exit;
++		}
+ 	}
+ 
+ 	if (file->private_data == NULL) {
+-- 
+2.56.1
+

@@ -1,8 +1,8 @@
-From 7319f25816161d1cd4f1ebb997f11adb35c32ee4 Mon Sep 17 00:00:00 2001
+From f0bfd06fefd49892ec5ba249e2ca0cf2303c9de0 Mon Sep 17 00:00:00 2001
 From: ZhangGuoDong <zhangguodong@kylinos.cn>
 Date: Thu, 17 Dec 2026 01:12:55 +0800
-Subject: [RFC PATCH v2 16/17] smb/server: size five-command compounds for
- reparse point queries
+Subject: [PATCH 16/17] smb/server: size five-command compounds for reparse
+ point queries
 
 Memory Savings:
 
@@ -43,7 +43,7 @@ Signed-off-by: ChenXiaoSong <chenxiaosong@kylinos.cn>
  1 file changed, 2 insertions(+), 2 deletions(-)
 
 diff --git a/fs/smb/server/smb2pdu.c b/fs/smb/server/smb2pdu.c
-index 303f2f27f34b..df1ae45155ee 100644
+index 0aa3b6a0ebae..78e53ce1e8a1 100644
 --- a/fs/smb/server/smb2pdu.c
 +++ b/fs/smb/server/smb2pdu.c
 @@ -1001,8 +1001,8 @@ static void smb2_update_lock_sequence(struct ksmbd_work *work,
@@ -58,5 +58,5 @@ index 303f2f27f34b..df1ae45155ee 100644
  static size_t smb2_ioctl_rsp_bound(const struct smb_version_values *vals,
  				   const struct smb2_ioctl_req *req)
 -- 
-2.54.0
+2.56.1
 

@@ -1,8 +1,8 @@
-From 954b073639f2641fbb4abbc4493cbc47ddca1215 Mon Sep 17 00:00:00 2001
+From b5d60f1d37574128ec47877f7a0e7490d013ec8f Mon Sep 17 00:00:00 2001
 From: ChenXiaoSong <chenxiaosong@kylinos.cn>
 Date: Thu, 17 Dec 2026 01:08:53 +0800
-Subject: [RFC PATCH v2 11/17] smb/server: use small compound replies for short
- name queries
+Subject: [PATCH 11/17] smb/server: use small compound replies for short name
+ queries
 
 Memory Savings:
 
@@ -41,7 +41,7 @@ Signed-off-by: ChenXiaoSong <chenxiaosong@kylinos.cn>
  1 file changed, 3 insertions(+)
 
 diff --git a/fs/smb/server/smb2pdu.c b/fs/smb/server/smb2pdu.c
-index cc3344460c69..0a6b95f994ff 100644
+index 75476bfae9f6..6acfc8bac726 100644
 --- a/fs/smb/server/smb2pdu.c
 +++ b/fs/smb/server/smb2pdu.c
 @@ -1047,6 +1047,8 @@ static size_t smb2_query_info_rsp_bound(const struct smb_version_values *vals,
@@ -62,5 +62,5 @@ index cc3344460c69..0a6b95f994ff 100644
  	case FILE_NETWORK_OPEN_INFORMATION:
  	case FILE_EA_INFORMATION:
 -- 
-2.54.0
+2.56.1
 

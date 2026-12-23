@@ -1,0 +1,81 @@
+From c6910ffea286937e93d63d0a747f00d43d4a3193 Mon Sep 17 00:00:00 2001
+From: ChenXiaoSong <chenxiaosong@kylinos.cn>
+Date: Mon, 21 Dec 2026 00:55:55 +0800
+Subject: [PATCH 6/9] smb/client: skip UTF-8 decoding for ASCII in
+ cifs_ci_compare()
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+If a lookup on a nocase mount uses different capitalization from the
+cached name, the exact comparison fails and both names go through
+the NLS decoder.
+
+Reuse the ASCII shortcut from cifs_ci_hash() for each name after
+the exact comparison fails. Keep the existing character lengths,
+conversion error handling and uppercase mapping.
+
+Key Test Steps:
+
+  # Server (ksmbd exports /tmp/s_test as "test")
+  python: d = Path("/tmp/s_test/nocase-bench")
+          d.mkdir()
+          for i in range(128):
+              for fmt in ("Project-%04d-Report.txt",
+                          "项目-%04d-Résumé.txt"):
+                  (d / (fmt % i)).write_bytes(bytes(i + 1))
+
+  # Client (one reader on CPU 1, 128 warm dentries per set)
+  opts=vers=3.1.1,username=root,nosharesock,nounix,nocase
+  opts=$opts,iocharset=utf8,actimeo=600
+  mount -t cifs "//$server_ip/test" /mnt -o "$opts"
+  # ASCII and UTF-8 use the original names. Folded uses
+  # PROJECT-%04d-REPORT.TXT after caching Project-%04d-Report.txt.
+  C program: int fd = open("/mnt/nocase-bench", O_RDONLY | O_DIRECTORY);
+             for (i = 0; i < 128; i++)
+                 fstatat(fd, names[i], &st, 0);
+             close(fd);
+  umount /mnt
+
+Test Results (two 4-vCPU VMs):
+
+  Median fstatat calls/s over three 12-second runs per case.
+
+  Lookup         Before        After       Gain
+  ASCII      1,792,524    1,812,767     +1.13%
+  UTF-8      1,650,429    1,627,665     -1.38%
+  Folded       859,285    1,415,843    +64.77%
+---
+ fs/smb/client/dir.c | 7 +++++--
+ 1 file changed, 5 insertions(+), 2 deletions(-)
+
+diff --git a/fs/smb/client/dir.c b/fs/smb/client/dir.c
+index 50655e5f69a9..d0c4ae999a68 100644
+--- a/fs/smb/client/dir.c
++++ b/fs/smb/client/dir.c
+@@ -1044,6 +1044,7 @@ static int cifs_ci_compare(const struct dentry *dentry,
+ 	struct nls_table *codepage = CIFS_SB(dentry->d_sb)->local_nls;
+ 	wchar_t c1, c2;
+ 	int i, l1, l2;
++	bool utf8;
+ 
+ 	/*
+ 	 * We make the assumption here that uppercase characters in the local
+@@ -1057,10 +1058,12 @@ static int cifs_ci_compare(const struct dentry *dentry,
+ 	if (!memcmp(str, name->name, len))
+ 		return 0;
+ 
++	utf8 = !strcmp(codepage->charset, "utf8");
+ 	for (i = 0; i < len; i += l1) {
+ 		/* Convert characters in both strings to UTF-16. */
+-		l1 = codepage->char2uni(&str[i], len - i, &c1);
+-		l2 = codepage->char2uni(&name->name[i], name->len - i, &c2);
++		l1 = cifs_ci_char2uni(codepage, utf8, &str[i], len - i, &c1);
++		l2 = cifs_ci_char2uni(codepage, utf8, &name->name[i],
++				      len - i, &c2);
+ 
+ 		/*
+ 		 * If we can't convert either character, just declare it to
+-- 
+2.56.1
+

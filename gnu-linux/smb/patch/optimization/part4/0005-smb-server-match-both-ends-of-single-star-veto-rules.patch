@@ -1,0 +1,131 @@
+From 228b0a04c2bfd41997f4cbd9867a412d7d1447fd Mon Sep 17 00:00:00 2001
+From: ChenXiaoSong <chenxiaosong@kylinos.cn>
+Date: Wed, 23 Dec 2026 03:51:47 +0800
+Subject: [PATCH 05/22] smb/server: match both ends of single-star veto rules
+ during readdir
+
+For rules such as "project-*.bak", veto_match() can retry the suffix
+at every byte after the prefix. Record both literal lengths when
+parsing a rule with one star and a nonempty suffix. Check that the
+name can hold both parts without overlap, then compare the suffix
+and prefix directly. Keep the case-sensitive comparisons and the
+general matcher for other rules.
+
+The veto list size is a u32, so each length fits in a u32 too.
+Replacing one size_t with two u32 fields keeps the structure size
+unchanged on x86-64 and costs four bytes per rule on 32-bit systems.
+
+Measure median complete scans per second over 20-second runs. Reboot
+both guests per build, then alternate module order on one boot. The
+five project rules hide 1,000 out of 20,000 files. A "*.pdf" search
+already skips the veto list for names with other suffixes.
+
+Key Test Steps:
+
+  # Server (ksmbd exports /tmp/s_test on tmpfs as "test")
+  # Set veto files to the concatenation of these strings.
+  rules='/project-*.bak/project-*.tmp/project-*.swp/project-*.part/'
+  rules=$rules'project-*.private.pdf/draft-?.pdf/'
+  rules=$rules'internal*review*.pdf/secret.pdf/'
+  python: d = Path("/tmp/s_test/dir-bench")
+          d.mkdir()
+          ext = {0: "pdf", 25: "private.pdf", 50: "PRIVATE.pdf",
+                 75: "TMP", 10: "bak", 30: "tmp", 40: "swp", 60: "part"}
+          for i in range(20000):
+              s = ext.get(i % 100, ("jpg", "csv", "xlsx", "txt")[i%4])
+              n = f"project-{i%47:02d}-2026-12-{1+i%28:02d}-"
+              (d / f"{n}report-revision-{i:06d}.{s}").touch()
+
+  # Client (libsmb2, six warm-up scans per sample)
+  C program: smb2_set_version(ctx, SMB2_VERSION_0311);
+             smb2_connect_share(ctx, server, "test", "root");
+             o.name = "dir-bench";
+             o.desired_access = SMB2_GENERIC_READ;
+             o.create_options = SMB2_FILE_DIRECTORY_FILE;
+             o.create_disposition = SMB2_FILE_OPEN;
+             wait_for(smb2_cmd_create_async(ctx, &o, result,
+                                            (void *)OPEN));
+             q.file_information_class =
+                     SMB2_FILE_ID_FULL_DIRECTORY_INFORMATION;
+             q.name = pattern;
+             q.output_buffer_length = 65536;
+             memcpy(q.file_id, fid, sizeof(fid));
+             /* Repeat until NO_MORE_FILES. */
+             wait_for(smb2_cmd_query_directory_async(ctx, &q,
+                                                     result,
+                                                     (void *)QUERY));
+             memcpy(c.file_id, fid, sizeof(fid));
+             wait_for(smb2_cmd_close_async(ctx, &c, result,
+                                           (void *)CLOSE));
+
+Test Results (two 4-vCPU VMs):
+
+  Mode    Pattern       N  Before (scans/s)  After (scans/s)  Gain
+  reboot  project-01-*  7  84.31             174.24           +106.67%
+  reboot  project-0?-*  7  51.03             77.17            +51.23%
+  reboot  *.pdf         7  199.44            210.96           +5.77%
+  reboot  *             7  18.94             21.66            +14.36%
+  cross   project-01-*  8  86.66             183.70           +111.97%
+  cross   project-0?-*  8  53.54             77.55            +44.84%
+  cross   *.pdf         8  198.35            202.37           +2.03%
+  cross   *             8  18.81             21.75            +15.67%
+---
+ fs/smb/server/mgmt/share_config.c | 21 +++++++++++++++------
+ 1 file changed, 15 insertions(+), 6 deletions(-)
+
+diff --git a/fs/smb/server/mgmt/share_config.c b/fs/smb/server/mgmt/share_config.c
+index d87f3a53cff1..8b70c936d755 100644
+--- a/fs/smb/server/mgmt/share_config.c
++++ b/fs/smb/server/mgmt/share_config.c
+@@ -27,7 +27,8 @@ static DECLARE_RWSEM(shares_table_lock);
+ 
+ struct ksmbd_veto_pattern {
+ 	char			*pattern;
+-	size_t			suffix_len;
++	u32			prefix_len;
++	u32			suffix_len;
+ 	struct list_head	list;
+ };
+ 
+@@ -158,6 +159,7 @@ static int parse_veto_list(struct ksmbd_share_config *share,
+ 
+ 	while (veto_list_sz > 0) {
+ 		struct ksmbd_veto_pattern *p;
++		const char *star;
+ 
+ 		sz = strnlen(veto_list, veto_list_sz);
+ 		if (!sz)
+@@ -173,9 +175,12 @@ static int parse_veto_list(struct ksmbd_share_config *share,
+ 			return -ENOMEM;
+ 		}
+ 
+-		/* A single leading '*' anchors a literal suffix at the end. */
+-		if (p->pattern[0] == '*' && !strpbrk(p->pattern + 1, "*?"))
+-			p->suffix_len = sz - 1;
++		/* A single '*' anchors the literals on either side. */
++		star = strpbrk(p->pattern, "*?");
++		if (star && *star == '*' && star[1] && !strpbrk(star + 1, "*?")) {
++			p->prefix_len = star - p->pattern;
++			p->suffix_len = sz - p->prefix_len - 1;
++		}
+ 
+ 		list_add(&p->list, &share->veto_list);
+ 
+@@ -435,8 +440,12 @@ bool ksmbd_share_veto_filename_len(struct ksmbd_share_config *share,
+ 		size_t suffix = p->suffix_len;
+ 
+ 		if (suffix) {
+-			if (len >= suffix &&
+-			    !memcmp(name + (len - suffix), p->pattern + 1, suffix))
++			size_t prefix = p->prefix_len;
++			const char *tail = p->pattern + prefix + 1;
++
++			if (len >= prefix + suffix &&
++			    !memcmp(name + (len - suffix), tail, suffix) &&
++			    (!prefix || !memcmp(name, p->pattern, prefix)))
+ 				return true;
+ 		} else if (veto_match(p->pattern, name, len)) {
+ 			return true;
+-- 
+2.56.1
+

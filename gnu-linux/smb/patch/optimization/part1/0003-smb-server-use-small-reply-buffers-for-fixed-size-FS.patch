@@ -1,8 +1,8 @@
-From 5264e9c1e251f5e06b48bd1db41c471c85959fac Mon Sep 17 00:00:00 2001
+From 243d9dffa73a4e1acbcc4bd941439310b4653503 Mon Sep 17 00:00:00 2001
 From: ChenXiaoSong <chenxiaosong@kylinos.cn>
 Date: Sun, 13 Dec 2026 06:31:44 +0000
-Subject: [RFC PATCH v2 03/17] smb/server: use small reply buffers for
- fixed-size FSCTLs
+Subject: [PATCH 03/17] smb/server: use small reply buffers for fixed-size
+ FSCTLs
 
 Memory Savings:
 
@@ -36,7 +36,7 @@ Signed-off-by: ChenXiaoSong <chenxiaosong@kylinos.cn>
  1 file changed, 25 insertions(+), 4 deletions(-)
 
 diff --git a/fs/smb/server/smb2pdu.c b/fs/smb/server/smb2pdu.c
-index cf88e49df67e..223a53212189 100644
+index 2f24fed8715e..0657c4e358b9 100644
 --- a/fs/smb/server/smb2pdu.c
 +++ b/fs/smb/server/smb2pdu.c
 @@ -1050,6 +1050,30 @@ static size_t smb2_rsp_bound(const struct smb_version_values *vals,
@@ -90,5 +90,5 @@ index cf88e49df67e..223a53212189 100644
  		unsigned int req_size;
  		size_t bound = smb2_rsp_bound(vals, hdr, len, &req_size);
 -- 
-2.54.0
+2.56.1
 

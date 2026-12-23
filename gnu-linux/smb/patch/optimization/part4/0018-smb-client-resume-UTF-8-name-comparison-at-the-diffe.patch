@@ -1,0 +1,107 @@
+From 40c59104a13fd786de8138793a4bc564dc0dd806 Mon Sep 17 00:00:00 2001
+From: ChenXiaoSong <chenxiaosong@kylinos.cn>
+Date: Wed, 23 Dec 2026 16:36:57 +0800
+Subject: [PATCH 18/22] smb/client: resume UTF-8 name comparison at the
+ differing character
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+When cifs_ci_compare() finds a non-ASCII difference, it starts
+decoding again after the last ASCII case difference, or at byte
+zero. A late case change then makes cifs_ci_compare()
+decode most of the already matched prefix in both names.
+
+Back up from the mismatch while either byte is a UTF-8 continuation
+byte. No character in either name can span the resulting boundary.
+The bytes before it were identical or differed only in ASCII case.
+Keep the existing decoder, error handling and non-UTF-8 path.
+
+Measure median cached fstatat calls per second in 12-second runs.
+Reboot both guests per build, then alternate cifs modules on one
+boot. Check inode numbers and sizes with no new creates, closes,
+directory queries or info queries. The late difference is inside
+the encoding of e with acute. The Cyrillic control differs in
+the first character and is slightly slower in all four pairs.
+
+Key Test Steps:
+
+  # Server (ksmbd exports /tmp/s_test on tmpfs as "test")
+  python: d = Path("/tmp/s_test/lookup-bench")
+          d.mkdir()
+          doc = "%04d-中法联合研究项目-城市轨道交通系统-"
+          doc += "综合性能测试与验收报告-"
+          doc += "修订版-évaluation.pdf"
+          plan = "сводка-проекта-планирование-"
+          plan += "испытаний-%04d.txt"
+          for i in range(128):
+              for fmt in (doc, plan):
+                  (d / (fmt % i)).write_bytes(bytes(i + 1))
+
+  # Client (CPU 1, prime names in their original spelling)
+  opts=vers=3.1.1,username=root,nosharesock,cache=strict,nounix
+  opts=$opts,nocase,iocharset=utf8,actimeo=600
+  mount -t cifs "//$server_ip/test" /mnt -o "$opts"
+  # Look up the uppercase aliases of each set separately.
+  C program: fd = open("/mnt/lookup-bench", O_RDONLY | O_DIRECTORY);
+             for (i = 0; i < 128; i++)
+                     fstatat(fd, aliases[i], &st, 0);
+  umount /mnt
+
+Test Results (two 4-vCPU VMs):
+
+  Mode    Lookup    N  Before (calls/s)  After (calls/s)  Gain
+  reboot  Late      3  677,383           1,066,780        +57.49%
+  reboot  Cyrillic  3  755,199           747,997          -0.95%
+  cross   Late      4  674,973           1,062,179        +57.37%
+  cross   Cyrillic  4  751,836           745,480          -0.85%
+---
+ fs/smb/client/dir.c | 23 ++++++++++++-----------
+ 1 file changed, 12 insertions(+), 11 deletions(-)
+
+diff --git a/fs/smb/client/dir.c b/fs/smb/client/dir.c
+index 9236bf0e7fd2..a82e4a6b689f 100644
+--- a/fs/smb/client/dir.c
++++ b/fs/smb/client/dir.c
+@@ -1078,15 +1078,9 @@ static int cifs_ci_compare(const struct dentry *dentry,
+ 
+ 	utf8 = !strcmp(codepage->charset, "utf8");
+ 	if (utf8) {
+-		unsigned int j;
+-
+-		/*
+-		 * Skip identical bytes and fold differing ASCII bytes.
+-		 * If a difference splits a multibyte character, decode from
+-		 * the last known boundary, just after an ASCII pair.
+-		 */
+-		for (j = 0; j < len; j++) {
+-			unsigned char a = str[j], b = name->name[j];
++		/* Skip identical bytes and fold differing ASCII bytes. */
++		for (; i < len; i++) {
++			unsigned char a = str[i], b = name->name[i];
+ 
+ 			if (a == b)
+ 				continue;
+@@ -1094,10 +1088,17 @@ static int cifs_ci_compare(const struct dentry *dentry,
+ 				break;
+ 			if (toupper(a) != toupper(b))
+ 				return 1;
+-			i = j + 1;
+ 		}
+-		if (j == len)
++		if (i == len)
+ 			return 0;
++
++		/*
++		 * The first differing byte may be a continuation byte in
++		 * either name. Resume decoding at a boundary in both.
++		 */
++		while (i && ((str[i] & 0xc0) == 0x80 ||
++			     (name->name[i] & 0xc0) == 0x80))
++			i--;
+ 	}
+ 
+ 	for (; i < len; i += l1) {
+-- 
+2.56.1
+

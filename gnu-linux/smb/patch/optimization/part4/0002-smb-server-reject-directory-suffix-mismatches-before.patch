@@ -1,0 +1,95 @@
+From 173e2aaeb705593e1ab72352b805b68e98698c2a Mon Sep 17 00:00:00 2001
+From: ChenXiaoSong <chenxiaosong@kylinos.cn>
+Date: Wed, 23 Dec 2026 01:03:03 +0800
+Subject: [PATCH 02/22] smb/server: reject directory suffix mismatches before
+ veto checks
+
+On shares with veto files, __query_dir() walks the veto list even
+for names that cannot match the search pattern. For "*.pdf" only
+600 of the 20,000 names in the test directory have the right suffix.
+
+Check the existing literal prefix and suffix conditions first. Keep
+the veto check ahead of the general wildcard matcher and before
+reserving any entry. Count scanned names as before, including those
+rejected by either filter.
+
+Measure median complete scans per second over 15-second runs. Boot
+both guests for each build, then run eight pairs on the same boot
+with alternating module order. The "*" control has no suffix.
+Seven pairs improved by more than 5% for "*.pdf". One slowed down
+by 5.07%. The full scan showed no consistent change.
+
+Key Test Steps:
+
+  # Server (ksmbd exports /tmp/s_test on tmpfs as "test")
+  # Set veto files to the concatenation of these two strings.
+  rules='/*.bak/*.tmp/*.swp/*.part/*.private.pdf/'
+  rules=$rules'draft-?.pdf/internal*review*.pdf/secret.pdf/'
+  python: d = Path("/tmp/s_test/dir-bench")
+          d.mkdir()
+          ext = {0: "pdf", 25: "private.pdf", 50: "PRIVATE.pdf",
+                 75: "TMP", 10: "bak", 30: "tmp", 40: "swp", 60: "part"}
+          for i in range(20000):
+              s = ext.get(i % 100, ("jpg", "csv", "xlsx", "txt")[i%4])
+              n = f"project-{i%47:02d}-2026-12-{1+i%28:02d}-"
+              (d / f"{n}report-revision-{i:06d}.{s}").touch()
+
+  # Client (libsmb2, repeat QUERY_DIRECTORY until NO_MORE_FILES)
+  C program: smb2_set_version(ctx, SMB2_VERSION_0311);
+             smb2_connect_share(ctx, server, "test", "root");
+             o.name = "dir-bench";
+             o.desired_access = SMB2_GENERIC_READ;
+             o.create_options = SMB2_FILE_DIRECTORY_FILE;
+             o.create_disposition = SMB2_FILE_OPEN;
+             wait_for(smb2_cmd_create_async(ctx, &o, result,
+                                            (void *)OPEN));
+             q.file_information_class =
+                     SMB2_FILE_ID_FULL_DIRECTORY_INFORMATION;
+             q.name = pattern;  /* "*.pdf" or "*" */
+             q.output_buffer_length = 65536;
+             memcpy(q.file_id, fid, sizeof(fid));
+             wait_for(smb2_cmd_query_directory_async(ctx, &q,
+                                                     result,
+                                                     (void *)QUERY));
+             memcpy(c.file_id, fid, sizeof(fid));
+             wait_for(smb2_cmd_close_async(ctx, &c, result,
+                                           (void *)CLOSE));
+
+Test Results (two 4-vCPU VMs):
+
+  Mode    Pattern  Runs  Before (scans/s)  After (scans/s)  Gain
+  reboot  *.pdf    3     196.75            230.25           +17.03%
+  reboot  *        3     21.80             21.45            -1.61%
+  cross   *.pdf    8     184.40            203.95           +10.60%
+  cross   *        8     21.69             22.04            +1.63%
+---
+ fs/smb/server/smb2pdu.c | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/fs/smb/server/smb2pdu.c b/fs/smb/server/smb2pdu.c
+index bb04759e4285..c2f7ac452264 100644
+--- a/fs/smb/server/smb2pdu.c
++++ b/fs/smb/server/smb2pdu.c
+@@ -7067,9 +7067,6 @@ static bool __query_dir(struct dir_context *ctx, const char *name, int namlen,
+ 	if (name_is_dot_dotdot(name, namlen))
+ 		return true;
+ 	d_info->num_scan++;
+-	if (ksmbd_share_veto_filename_len(priv->work->tcon->share_conf, name,
+-					  namlen))
+-		return true;
+ 	if (priv->suffix_len) {
+ 		int prefix = priv->literal_prefix ? priv->prefix_len : 0;
+ 		int suffix = priv->suffix_len;
+@@ -7081,6 +7078,9 @@ static bool __query_dir(struct dir_context *ctx, const char *name, int namlen,
+ 		    strncasecmp(name + (namlen - suffix), tail, suffix))
+ 			return true;
+ 	}
++	if (ksmbd_share_veto_filename_len(priv->work->tcon->share_conf, name,
++					  namlen))
++		return true;
+ 	if (!priv->literal_prefix && !match_pattern(name, namlen, priv->search_pattern))
+ 		return true;
+ 
+-- 
+2.56.1
+

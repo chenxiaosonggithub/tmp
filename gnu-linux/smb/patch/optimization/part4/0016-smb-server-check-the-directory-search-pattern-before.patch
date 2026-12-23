@@ -1,0 +1,100 @@
+From 06de49b5d402d22477f84bc29987be1a42640118 Mon Sep 17 00:00:00 2001
+From: ChenXiaoSong <chenxiaosong@kylinos.cn>
+Date: Wed, 23 Dec 2026 15:10:17 +0800
+Subject: [PATCH 16/22] smb/server: check the directory search pattern before
+ veto rules
+
+The prefix, suffix and length checks can already reject some
+names before scanning the share's veto list. A pattern such as
+"project-0?-*" still checks every entry against every applicable
+veto rule before deciding whether the name matches the query.
+
+Run the remaining pattern check first. Both predicates are read
+only and every candidate for the reply still passes through the
+veto check. Keep num_scan accounting before either filter.
+
+This favors selective queries with multiple veto rules. It can
+do more matching work if a cheap veto rule hides most entries.
+Measure median complete scans per second in 15-second runs, first
+rebooting both guests per build and then alternating modules on
+one boot. Day is "project-??-2026-12-01-*". The long literal is
+the name for i = 0. The "*" query is a control.
+The long literal improves by over 5% in four of six crossover
+pairs. The day filter only does so in three of six.
+
+Key Test Steps:
+
+  # Server (ksmbd exports /tmp/s_test on tmpfs as "test")
+  # Set veto files to the concatenation of these strings.
+  rules='/*.bak/*.tmp/*.swp/*.part/*.private.pdf/draft-?.pdf/'
+  rules=$rules'*internal*.pdf/secret.pdf/Thumbs.db/.DS_Store/'
+  python: d = Path("/tmp/s_test/dir-bench")
+          d.mkdir()
+          ext = {0: "pdf", 25: "private.pdf", 50: "PRIVATE.pdf",
+                 75: "TMP", 10: "bak", 30: "tmp", 40: "swp", 60: "part"}
+          for i in range(20000):
+              s = ext.get(i % 100, ("jpg", "csv", "xlsx", "txt")[i%4])
+              n = f"project-{i%47:02d}-2026-12-{1+i%28:02d}-"
+              (d / f"{n}report-revision-{i:06d}.{s}").touch()
+          (d / "README.txt").touch()
+          for i in range(100):
+              (d / f"index-{i:03d}.csv").touch()
+
+  # Client (libsmb2, six warm-up scans per sample)
+  C program: smb2_set_version(ctx, SMB2_VERSION_0311);
+             smb2_connect_share(ctx, server, "test", "root");
+             o.name = "dir-bench";
+             o.desired_access = SMB2_GENERIC_READ;
+             o.create_options = SMB2_FILE_DIRECTORY_FILE;
+             o.create_disposition = SMB2_FILE_OPEN;
+             wait_for(smb2_cmd_create_async(ctx, &o, result,
+                                            (void *)OPEN));
+             q.file_information_class =
+                     SMB2_FILE_ID_FULL_DIRECTORY_INFORMATION;
+             q.name = pattern;
+             q.output_buffer_length = 65536;
+             memcpy(q.file_id, fid, sizeof(fid));
+             /* Repeat until NO_MORE_FILES. */
+             wait_for(smb2_cmd_query_directory_async(ctx, &q,
+                                                     result,
+                                                     (void *)QUERY));
+             memcpy(c.file_id, fid, sizeof(fid));
+             wait_for(smb2_cmd_close_async(ctx, &c, result,
+                                           (void *)CLOSE));
+
+Test Results (two 4-vCPU VMs):
+
+  Mode    Pattern       N  Before (scans/s)  After (scans/s)  Gain
+  reboot  Day           4  150.75            173.42           +15.04%
+  reboot  project-0?-*  4  74.25             81.84            +10.23%
+  reboot  Long literal  4  218.35            258.08           +18.20%
+  reboot  *             4  20.84             22.50            +7.94%
+  cross   Day           6  150.99            162.66           +7.73%
+  cross   project-0?-*  6  73.45             77.08            +4.94%
+  cross   Long literal  6  222.02            248.90           +12.11%
+  cross   *             6  20.12             19.92            -1.02%
+---
+ fs/smb/server/smb2pdu.c | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/fs/smb/server/smb2pdu.c b/fs/smb/server/smb2pdu.c
+index b9e6fb9b0f22..88e966677113 100644
+--- a/fs/smb/server/smb2pdu.c
++++ b/fs/smb/server/smb2pdu.c
+@@ -7090,11 +7090,11 @@ static bool __query_dir(struct dir_context *ctx, const char *name, int namlen,
+ 			return true;
+ 		}
+ 	}
++	if (!priv->literal_prefix && !match_pattern(name, namlen, priv->search_pattern))
++		return true;
+ 	if (ksmbd_share_veto_filename_len(priv->work->tcon->share_conf, name,
+ 					  namlen))
+ 		return true;
+-	if (!priv->literal_prefix && !match_pattern(name, namlen, priv->search_pattern))
+-		return true;
+ 
+ 	d_info->name		= name;
+ 	d_info->name_len	= namlen;
+-- 
+2.56.1
+

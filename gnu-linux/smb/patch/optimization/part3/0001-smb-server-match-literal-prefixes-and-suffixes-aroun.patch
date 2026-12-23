@@ -1,0 +1,108 @@
+From 5f8fb02b88ee8e781e3dc416fe30d64274ce6230 Mon Sep 17 00:00:00 2001
+From: ChenXiaoSong <chenxiaosong@kylinos.cn>
+Date: Mon, 21 Dec 2026 03:51:25 +0800
+Subject: [PATCH 1/9] smb/server: match literal prefixes and suffixes around a
+ single star
+
+ksmbd already matches "*.pdf" directly. A pattern such as
+"project-*.pdf" still makes match_pattern() retry the suffix at
+successive offsets in each name with the given prefix.
+
+Find the single '*' when setting up the directory scan. Check that
+both literals fit without overlapping and compare them at the ends
+of each name. Keep the general matcher for '?' and multiple stars,
+as well as patterns without a literal suffix.
+
+Key Test Steps:
+
+  # Server (ksmbd exports /tmp/s_test as "test")
+  python: d = Path("/tmp/s_test/ea-bench")
+          d.mkdir()
+          for i in range(20000):
+              p = "archive" if i % 10 == 1 else "project"
+              if i // 100 % 3 == 1:
+                  p = p.title()
+              ext = ("jpg", "csv", "xlsx", "txt")[i % 4]
+              if i % 100 < 2:
+                  ext = "PDF" if i % 200 < 2 else "pdf"
+              s = f"{p}-{i%47:02d}-2026-12-{1+i%28:02d}"
+              (d / f"{s}-report-revision-{i:06d}.{ext}").touch()
+
+  # Client (SMB 3.1.1, open and close ea-bench for each scan)
+  C program: smb2_connect_share(ctx, server, "test", "root");
+             q.file_information_class =
+                     SMB2_FILE_ID_FULL_DIRECTORY_INFORMATION;
+             q.output_buffer_length = 65536;
+             q.name = "project-*.pdf";
+             /* Query until STATUS_NO_MORE_FILES. */
+             wait_for(smb2_cmd_query_directory_async(ctx, &q,
+                                                      result, tag));
+
+Test Results (two 4-vCPU VMs):
+
+  Median scans/s over eight pairs of 15-second runs, alternating
+  module order on the same directory and the same two guest boots.
+
+  Mode     Before    After     Gain
+  ext4     168.87   216.83  +28.40%
+  tmpfs    167.32   234.48  +40.14%
+---
+ fs/smb/server/smb2pdu.c | 20 ++++++++++++++------
+ 1 file changed, 14 insertions(+), 6 deletions(-)
+
+diff --git a/fs/smb/server/smb2pdu.c b/fs/smb/server/smb2pdu.c
+index 74d2cb109e07..577e2130cb30 100644
+--- a/fs/smb/server/smb2pdu.c
++++ b/fs/smb/server/smb2pdu.c
+@@ -6810,6 +6810,7 @@ struct smb2_query_dir_private {
+ 
+ 	struct ksmbd_dir_info	*d_info;
+ 	int			info_level;
++	int			prefix_len;
+ 	int			suffix_len;
+ };
+ 
+@@ -7069,10 +7070,13 @@ static bool __query_dir(struct dir_context *ctx, const char *name, int namlen,
+ 					  namlen))
+ 		return true;
+ 	if (priv->suffix_len) {
+-		int len = priv->suffix_len;
++		int prefix = priv->prefix_len;
++		int suffix = priv->suffix_len;
++		const char *pattern = priv->search_pattern;
+ 
+-		if (namlen < len ||
+-		    strncasecmp(name + (namlen - len), priv->search_pattern + 1, len))
++		if (namlen < prefix + suffix ||
++		    (prefix && strncasecmp(name, pattern, prefix)) ||
++		    strncasecmp(name + (namlen - suffix), pattern + prefix + 1, suffix))
+ 			return true;
+ 	} else if (!match_pattern(name, namlen, priv->search_pattern)) {
+ 		return true;
+@@ -7146,6 +7150,7 @@ int smb2_query_dir(struct ksmbd_work *work)
+ 	struct ksmbd_dir_info d_info;
+ 	int rc = 0;
+ 	char *srch_ptr = NULL;
++	const char *wildcard;
+ 	unsigned char srch_flag;
+ 	int buffer_sz;
+ 	struct smb2_query_dir_private query_dir_private = {NULL, };
+@@ -7264,9 +7269,12 @@ int smb2_query_dir(struct ksmbd_work *work)
+ 	query_dir_private.dir_fp		= dir_fp;
+ 	query_dir_private.d_info		= &d_info;
+ 	query_dir_private.info_level		= req->FileInformationClass;
+-	/* A single leading '*' anchors the literal suffix at the end. */
+-	if (srch_ptr[0] == '*' && !strpbrk(srch_ptr + 1, "*?"))
+-		query_dir_private.suffix_len = strlen(srch_ptr + 1);
++	/* A single '*' separates a literal prefix and suffix. */
++	wildcard = strpbrk(srch_ptr, "*?");
++	if (wildcard && *wildcard == '*' && !strpbrk(wildcard + 1, "*?")) {
++		query_dir_private.prefix_len = wildcard - srch_ptr;
++		query_dir_private.suffix_len = strlen(wildcard + 1);
++	}
+ 	dir_fp->readdir_data.private		= &query_dir_private;
+ 	set_ctx_actor(&dir_fp->readdir_data.ctx, __query_dir);
+ again:
+-- 
+2.56.1
+

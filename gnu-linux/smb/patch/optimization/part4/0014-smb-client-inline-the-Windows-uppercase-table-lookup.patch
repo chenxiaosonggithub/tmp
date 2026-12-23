@@ -1,0 +1,159 @@
+From 78811d502ba7c697064d4f10330f3c39ba37fd40 Mon Sep 17 00:00:00 2001
+From: ChenXiaoSong <chenxiaosong@kylinos.cn>
+Date: Wed, 23 Dec 2026 13:44:15 +0800
+Subject: [PATCH 14/22] smb/client: inline the Windows uppercase table lookup
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+On a UTF-8 nocase mount, hashing a non-ASCII name calls
+cifs_toupper() for each non-ASCII character. Comparing different
+spellings can add two more calls per character.
+
+Move the two-level lookup to cifs_unicode.h so callers can inline
+it. Keep a single read-only table in winucase.c. Both a missing
+page and a zero mapping still return the original character.
+Check all 65,536 input values against the previous implementation.
+
+Measure median cached fstatat calls per second in 18-second runs.
+Reboot both guests per build, then alternate module order on one
+boot. Verify inode numbers and file sizes and check that SMB
+request counters remain unchanged during the sample.
+Only the Cyrillic case with a different spelling gains over 5%.
+The CJK and ASCII lookups use the original spelling.
+
+Key Test Steps:
+
+  # Server (ksmbd exports /tmp/s_test on tmpfs as "test")
+  python: d = Path("/tmp/s_test/upperrange-456fb1f")
+          d.mkdir()
+          doc = "项目资料-工程设计评审会议纪要-"
+          doc += "需求分析与性能测试报告-修订版-%04d.docx"
+          plan = "сводка-проекта-планирование-"
+          plan += "испытаний-%04d.txt"
+          for i in range(128):
+              for fmt in (doc, plan, "Project-%04d-Report.txt",
+                          "Rapport-été-%04d-Résumé.txt"):
+                  (d / (fmt % i)).write_bytes(bytes(i + 1))
+
+  # Client (CPU 1, 256 warm-up passes per sample)
+  opts=vers=3.1.1,username=root,nosharesock,cache=strict,nounix
+  opts=$opts,nocase,actimeo=600,iocharset=utf8
+  mount -t cifs "//$server_ip/test" /mnt -o "$opts"
+  # Prime the original spellings and look up the first three sets.
+  # Use uppercase for the Cyrillic set. Use CP437 separately to
+  # check the fourth set outside the timed loop.
+  C program: fd = open("/mnt/upperrange-456fb1f",
+                       O_RDONLY | O_DIRECTORY);
+             for (i = 0; i < 128; i++)
+                     fstatat(fd, names[i], &st, 0);
+  umount /mnt
+
+Test Results (two 4-vCPU VMs):
+
+  Mode    Lookup    N  Before (calls/s)  After (calls/s)  Gain
+  reboot  CJK       4  1,262,472         1,293,815        +2.48%
+  reboot  Cyrillic  4  702,947           764,577          +8.77%
+  reboot  ASCII     4  1,884,068         1,897,810        +0.73%
+  cross   CJK       6  1,263,247         1,295,541        +2.56%
+  cross   Cyrillic  6  706,175           767,653          +8.71%
+  cross   ASCII     6  1,873,786         1,917,360        +2.33%
+---
+ fs/smb/client/cifs_unicode.h | 18 +++++++++++++++-
+ fs/smb/client/winucase.c     | 40 ++----------------------------------
+ 2 files changed, 19 insertions(+), 39 deletions(-)
+
+diff --git a/fs/smb/client/cifs_unicode.h b/fs/smb/client/cifs_unicode.h
+index 3e9cd9acf0a9..d7c250b952cd 100644
+--- a/fs/smb/client/cifs_unicode.h
++++ b/fs/smb/client/cifs_unicode.h
+@@ -69,7 +69,23 @@ int cifsConvertToUTF16(__le16 *target, const char *source, int srclen,
+ __le16 *cifs_strndup_to_utf16(const char *src, const int maxlen,
+ 			      int *utf16_len, const struct nls_table *cp,
+ 			      int remap);
+-wchar_t cifs_toupper(wchar_t in);
++
++extern const wchar_t *const cifs_uppercase_table[256];
++
++/**
++ * cifs_toupper - convert a character using the Windows uppercase table
++ * @in: character to convert
++ *
++ * Return: The uppercase character, or @in if the page or entry is absent.
++ */
++static inline wchar_t cifs_toupper(wchar_t in)
++{
++	const wchar_t *page = cifs_uppercase_table[in >> 8];
++
++	if (!page)
++		return in;
++	return page[in & 0xff] ?: in;
++}
+ 
+ static inline int cifs_remap(const struct cifs_sb_info *cifs_sb)
+ {
+diff --git a/fs/smb/client/winucase.c b/fs/smb/client/winucase.c
+index 2f075b5b50df..af227fe628dc 100644
+--- a/fs/smb/client/winucase.c
++++ b/fs/smb/client/winucase.c
+@@ -15,9 +15,7 @@
+  * post-processed using the winucase_convert.pl script.
+  */
+ 
+-#include <linux/nls.h>
+-
+-wchar_t cifs_toupper(wchar_t in);  /* quiet sparse */
++#include "cifs_unicode.h"
+ 
+ static const wchar_t t2_00[256] = {
+ 	0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000,
+@@ -579,7 +577,7 @@ static const wchar_t t2_ff[256] = {
+ 	0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000,
+ };
+ 
+-static const wchar_t *const toplevel[256] = {
++const wchar_t *const cifs_uppercase_table[256] = {
+ 	t2_00, t2_01, t2_02, t2_03, t2_04, t2_05,  NULL,  NULL,
+ 	NULL,  NULL,  NULL,  NULL,  NULL,  NULL,  NULL,  NULL,
+ 	NULL,  NULL,  NULL,  NULL,  NULL,  NULL,  NULL,  NULL,
+@@ -613,37 +611,3 @@ static const wchar_t *const toplevel[256] = {
+ 	NULL,  NULL,  NULL,  NULL,  NULL,  NULL,  NULL,  NULL,
+ 	NULL,  NULL,  NULL,  NULL,  NULL,  NULL,  NULL, t2_ff,
+ };
+-
+-/**
+- * cifs_toupper - convert a wchar_t from lower to uppercase
+- * @in: character to convert from lower to uppercase
+- *
+- * This function consults the static tables above to convert a wchar_t from
+- * lower to uppercase. In the event that there is no mapping, the original
+- * "in" character is returned.
+- */
+-wchar_t
+-cifs_toupper(wchar_t in)
+-{
+-	unsigned char idx;
+-	const wchar_t *tbl;
+-	wchar_t out;
+-
+-	/* grab upper byte */
+-	idx = (in & 0xff00) >> 8;
+-
+-	/* find pointer to 2nd layer table */
+-	tbl = toplevel[idx];
+-	if (!tbl)
+-		return in;
+-
+-	/* grab lower byte */
+-	idx = in & 0xff;
+-
+-	/* look up character in table */
+-	out = tbl[idx];
+-	if (out)
+-		return out;
+-
+-	return in;
+-}
+-- 
+2.56.1
+

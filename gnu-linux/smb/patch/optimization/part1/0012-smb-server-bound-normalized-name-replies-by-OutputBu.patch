@@ -1,7 +1,7 @@
-From ee1aadef20a3390935b418313f52c6acda0d2100 Mon Sep 17 00:00:00 2001
+From a662be0c5b1dd8d7e0efc69a4bd49ed66179b36e Mon Sep 17 00:00:00 2001
 From: ChenXiaoSong <chenxiaosong@kylinos.cn>
 Date: Thu, 17 Dec 2026 01:11:38 +0800
-Subject: [RFC PATCH v2 12/17] smb/server: bound normalized name replies by
+Subject: [PATCH 12/17] smb/server: bound normalized name replies by
  OutputBufferLength
 
 Memory Savings:
@@ -42,7 +42,7 @@ Signed-off-by: ChenXiaoSong <chenxiaosong@kylinos.cn>
  1 file changed, 84 insertions(+), 32 deletions(-)
 
 diff --git a/fs/smb/server/smb2pdu.c b/fs/smb/server/smb2pdu.c
-index 0a6b95f994ff..641e51d57417 100644
+index 6acfc8bac726..15c609ce8e67 100644
 --- a/fs/smb/server/smb2pdu.c
 +++ b/fs/smb/server/smb2pdu.c
 @@ -1087,12 +1087,14 @@ static size_t smb2_query_info_rsp_bound(const struct smb_version_values *vals,
@@ -62,7 +62,7 @@ index 0a6b95f994ff..641e51d57417 100644
  	default:
  		return compound ? 0 : min_payload;
  	}
-@@ -7719,6 +7721,41 @@ static void get_file_alignment_info(struct smb2_query_info_rsp *rsp,
+@@ -7730,6 +7732,41 @@ static void get_file_alignment_info(struct smb2_query_info_rsp *rsp,
  		cpu_to_le32(sizeof(struct smb2_file_alignment_info));
  }
  
@@ -104,7 +104,7 @@ index 0a6b95f994ff..641e51d57417 100644
  static int get_file_all_info(struct ksmbd_work *work,
  			     struct smb2_query_info_rsp *rsp,
  			     struct ksmbd_file *fp,
-@@ -7862,11 +7899,14 @@ static char *smb2_get_normalized_stream_name(struct ksmbd_file *fp)
+@@ -7873,11 +7910,14 @@ static char *smb2_get_normalized_stream_name(struct ksmbd_file *fp)
  
  static int get_file_normalized_name_info(struct ksmbd_work *work,
  					 struct smb2_query_info_rsp *rsp,
@@ -123,7 +123,7 @@ index 0a6b95f994ff..641e51d57417 100644
  
  	if (work->conn->dialect < SMB311_PROT_ID) {
  		rsp->hdr.Status = STATUS_NOT_SUPPORTED;
-@@ -7877,33 +7917,27 @@ static int get_file_normalized_name_info(struct ksmbd_work *work,
+@@ -7888,33 +7928,27 @@ static int get_file_normalized_name_info(struct ksmbd_work *work,
  					  &fp->filp->f_path);
  	if (IS_ERR(filename))
  		return PTR_ERR(filename);
@@ -174,7 +174,7 @@ index 0a6b95f994ff..641e51d57417 100644
  	file_info->FileNameLength = cpu_to_le32(conv_len);
  	rsp->OutputBufferLength = cpu_to_le32(sizeof(*file_info) + conv_len);
  	return 0;
-@@ -8409,7 +8443,7 @@ static int smb2_get_info_file(struct ksmbd_work *work,
+@@ -8420,7 +8454,7 @@ static int smb2_get_info_file(struct ksmbd_work *work,
  		get_file_alternate_info(work, rsp, fp, work->response_buf);
  		break;
  	case FILE_NORMALIZED_NAME_INFORMATION:
@@ -183,7 +183,7 @@ index 0a6b95f994ff..641e51d57417 100644
  		break;
  
  	case FILE_STREAM_INFORMATION:
-@@ -8462,8 +8496,10 @@ static int smb2_get_info_file(struct ksmbd_work *work,
+@@ -8473,8 +8507,10 @@ static int smb2_get_info_file(struct ksmbd_work *work,
  		rc = -EOPNOTSUPP;
  	}
  	if (!rc) {
@@ -195,7 +195,7 @@ index 0a6b95f994ff..641e51d57417 100644
  		switch (fileinfoclass) {
  		case FILE_ALL_INFORMATION:
  			fixed_len = FILE_ALL_INFORMATION_SIZE;
-@@ -8480,6 +8516,9 @@ static int smb2_get_info_file(struct ksmbd_work *work,
+@@ -8491,6 +8527,9 @@ static int smb2_get_info_file(struct ksmbd_work *work,
  			break;
  		}
  		rc = buffer_check_err(req_output_len, fixed_len, rsp);
@@ -205,7 +205,7 @@ index 0a6b95f994ff..641e51d57417 100644
  	}
  	ksmbd_fd_put(work, fp);
  
-@@ -8489,12 +8528,25 @@ static int smb2_get_info_file(struct ksmbd_work *work,
+@@ -8500,12 +8539,25 @@ static int smb2_get_info_file(struct ksmbd_work *work,
  
  		/* OutputBufferLength includes the pathname carried in name_iov. */
  		inline_len -= name_iov.iov_len;
@@ -233,5 +233,5 @@ index 0a6b95f994ff..641e51d57417 100644
  	return rc;
  }
 -- 
-2.54.0
+2.56.1
 

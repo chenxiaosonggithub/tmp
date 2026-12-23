@@ -1,7 +1,7 @@
-From c77df9bcbbffff749219f064f051721781489e0d Mon Sep 17 00:00:00 2001
+From 28709112455015a0b7ddcc1b31d24043d704ada0 Mon Sep 17 00:00:00 2001
 From: ChenXiaoSong <chenxiaosong@kylinos.cn>
 Date: Sat, 12 Dec 2026 20:49:04 +0800
-Subject: [RFC PATCH v2 09/17] smb/server: bound extended attribute replies by
+Subject: [PATCH 09/17] smb/server: bound extended attribute replies by
  OutputBufferLength
 
 Memory Savings:
@@ -47,7 +47,7 @@ Signed-off-by: ChenXiaoSong <chenxiaosong@kylinos.cn>
  1 file changed, 1 insertion(+), 1 deletion(-)
 
 diff --git a/fs/smb/server/smb2pdu.c b/fs/smb/server/smb2pdu.c
-index 61d15fb07186..b383d62185fc 100644
+index 7efcbacdde33..4e4b17f0f0f8 100644
 --- a/fs/smb/server/smb2pdu.c
 +++ b/fs/smb/server/smb2pdu.c
 @@ -1059,10 +1059,10 @@ static size_t smb2_query_info_rsp_bound(const struct smb_version_values *vals,
@@ -63,5 +63,5 @@ index 61d15fb07186..b383d62185fc 100644
  		return 0;
  	default:
 -- 
-2.54.0
+2.56.1
 

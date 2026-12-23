@@ -1,8 +1,8 @@
-From 81113609b7e0e47b2b265c485b7aecfa83ef639e Mon Sep 17 00:00:00 2001
+From 70751e4df1ea69a49610a749f0b8431ce2ab50ff Mon Sep 17 00:00:00 2001
 From: ChenXiaoSong <chenxiaosong@kylinos.cn>
 Date: Sun, 13 Dec 2026 06:45:13 +0000
-Subject: [RFC PATCH v2 05/17] smb/server: limit stream information replies to
- the requested length
+Subject: [PATCH 05/17] smb/server: limit stream information replies to the
+ requested length
 
 Memory Savings:
 
@@ -46,7 +46,7 @@ Signed-off-by: ChenXiaoSong <chenxiaosong@kylinos.cn>
  1 file changed, 8 insertions(+), 4 deletions(-)
 
 diff --git a/fs/smb/server/smb2pdu.c b/fs/smb/server/smb2pdu.c
-index 5800586b651b..21908a894331 100644
+index 704565f27981..1c8505a91178 100644
 --- a/fs/smb/server/smb2pdu.c
 +++ b/fs/smb/server/smb2pdu.c
 @@ -1005,7 +1005,8 @@ static void smb2_update_lock_sequence(struct ksmbd_work *work,
@@ -83,5 +83,5 @@ index 5800586b651b..21908a894331 100644
  	}
  	default:
 -- 
-2.54.0
+2.56.1
 

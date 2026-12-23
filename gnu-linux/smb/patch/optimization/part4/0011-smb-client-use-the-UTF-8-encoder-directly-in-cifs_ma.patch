@@ -1,0 +1,175 @@
+From 456fb1f2f8ca9f656e649d6c9a1fde9bbee63b34 Mon Sep 17 00:00:00 2001
+From: ChenXiaoSong <chenxiaosong@kylinos.cn>
+Date: Wed, 23 Dec 2026 08:22:00 +0800
+Subject: [PATCH 11/22] smb/client: use the UTF-8 encoder directly in
+ cifs_mapchar()
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+On UTF-8 mounts, conversion of each non-ASCII code unit takes an
+indirect NLS call to reach utf32_to_utf8(). Pass the charset test
+from cifs_from_utf16() and do the same test once per string when
+computing its length in cifs_utf16_bytes().
+
+Keep reserved character remapping first. For UTF-8, call the same
+encoder with the same output limit and retry failed conversions
+with utf16s_to_utf8s() as before. Other codepages continue to use
+their uni2char callbacks.
+
+Measure median complete scans per second in 18-second runs. Boot
+both guests per build, then alternate module order on one boot.
+All names are 240 bytes in UTF-8. Rewind an open directory to
+decode the same reply for the 16-file cases. Reopen the larger
+directory on every scan to include network requests.
+
+Key Test Steps:
+
+  # Server (ksmbd exports /tmp/s_test on tmpfs as "test")
+  python: cjk = "项目资料研究报告" * 9 + "评审记录归档表"
+          mix = "工程𠀀目录😀归档" * 9 + "表"
+          txt = "engineering-data" * 14 + "report-file.txt"
+          for name, tail in [("CJK", cjk), ("Mixed", mix),
+                             ("Network", cjk), ("ASCII", txt)]:
+              d = Path("/tmp/s_test") / name
+              d.mkdir()
+              start = 65 if name == "ASCII" else 0x4e00
+              for i in range(512 if name == "Network" else 16):
+                  (d / (chr(start + i) + tail)).touch()
+
+  # Client (CPU 1, 64 warm-up scans or 4 for Network)
+  opts=vers=3.1.1,username=root,nosharesock,nounix,cache=strict
+  opts=$opts,nohandlecache,iocharset=utf8,actimeo=600
+  mount -t cifs "//$server_ip/test" /mnt -o "$opts"
+  C program: fd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+             /* Repeat from open for Network, else from lseek. */
+             if (!network)
+                     lseek(fd, 0, SEEK_SET);
+             while (syscall(SYS_getdents64, fd, buf, 32768) > 0)
+                     check_entries(buf);
+             if (network)
+                     close(fd);
+  umount /mnt
+
+Test Results (two 4-vCPU VMs):
+
+  Mode    Names    N  Before (scans/s)  After (scans/s)  Gain
+  reboot  CJK      6  30,493.81         41,453.30        +35.94%
+  reboot  Mixed    6  26,022.21         37,406.08        +43.75%
+  reboot  Network  6  163.08            206.80           +26.81%
+  reboot  ASCII    6  74,841.83         74,494.14        -0.46%
+  cross   CJK      6  30,327.06         41,470.58        +36.74%
+  cross   Mixed    6  26,446.61         37,349.20        +41.22%
+  cross   Network  6  171.46            219.97           +28.29%
+  cross   ASCII    6  74,624.35         74,387.56        -0.32%
+---
+ fs/smb/client/cifs_unicode.c | 54 +++++++++++++++---------------------
+ 1 file changed, 23 insertions(+), 31 deletions(-)
+
+diff --git a/fs/smb/client/cifs_unicode.c b/fs/smb/client/cifs_unicode.c
+index aadd77b98c30..78d822544ea4 100644
+--- a/fs/smb/client/cifs_unicode.c
++++ b/fs/smb/client/cifs_unicode.c
+@@ -94,7 +94,8 @@ convert_sfm_char(const __u16 src_char, char *target)
+  * @target - where converted character should be copied
+  * @from - 2 byte host-endian source character
+  * @cp - codepage to which character should be converted
+- * @map_type - How should the 7 NTFS/SMB reserved characters be mapped to UCS2?
++ * @maptype - how to remap reserved characters
++ * @utf8 - whether the destination charset is UTF-8
+  *
+  * This function handles the conversion of a single character. It is the
+  * responsibility of the caller to ensure that the target buffer is large
+@@ -102,39 +103,29 @@ convert_sfm_char(const __u16 src_char, char *target)
+  */
+ static int
+ cifs_mapchar(char *target, const __u16 *from, const struct nls_table *cp,
+-	     int maptype)
++	     int maptype, bool utf8)
+ {
+-	int len = 1;
+-	__u16 src_char;
++	__u16 src_char = *from;
++	int len;
+ 
+-	src_char = *from;
++	if (maptype == SFM_MAP_UNI_RSVD && convert_sfm_char(src_char, target))
++		return 1;
++	if (maptype == SFU_MAP_UNI_RSVD && convert_sfu_char(src_char, target))
++		return 1;
+ 
+-	if ((maptype == SFM_MAP_UNI_RSVD) && convert_sfm_char(src_char, target))
+-		return len;
+-	else if ((maptype == SFU_MAP_UNI_RSVD) &&
+-		  convert_sfu_char(src_char, target))
++	if (utf8) {
++		len = utf32_to_utf8(src_char, target, NLS_MAX_CHARSET_SIZE);
++		/* Retry with the following code units for surrogate pairs and IVS. */
++		if (unlikely(len <= 0))
++			len = utf16s_to_utf8s(from, 3, UTF16_HOST_ENDIAN, target, 6);
++	} else {
++		len = cp->uni2char(src_char, target, NLS_MAX_CHARSET_SIZE);
++	}
++	if (len > 0)
+ 		return len;
+ 
+-	/* if character not one of seven in special remap set */
+-	len = cp->uni2char(src_char, target, NLS_MAX_CHARSET_SIZE);
+-	if (len <= 0)
+-		goto surrogate_pair;
+-
+-	return len;
+-
+-surrogate_pair:
+-	/* convert SURROGATE_PAIR and IVS */
+-	if (strcmp(cp->charset, "utf8"))
+-		goto unknown;
+-	len = utf16s_to_utf8s(from, 3, UTF16_HOST_ENDIAN, target, 6);
+-	if (len <= 0)
+-		goto unknown;
+-	return len;
+-
+-unknown:
+ 	*target = '?';
+-	len = 1;
+-	return len;
++	return 1;
+ }
+ 
+ /*
+@@ -204,13 +195,13 @@ cifs_from_utf16(char *to, const __le16 *from, int tolen, int fromlen,
+ 		 * conversion bleed into the null terminator
+ 		 */
+ 		if (outlen >= safelen) {
+-			charlen = cifs_mapchar(tmp, ftmp, codepage, map_type);
++			charlen = cifs_mapchar(tmp, ftmp, codepage, map_type, utf8);
+ 			if ((outlen + charlen) > (tolen - nullsize))
+ 				break;
+ 		}
+ 
+ 		/* put converted char into 'to' buffer */
+-		charlen = cifs_mapchar(&to[outlen], ftmp, codepage, map_type);
++		charlen = cifs_mapchar(&to[outlen], ftmp, codepage, map_type, utf8);
+ 		outlen += charlen;
+ 
+ 		/* charlen (=bytes of UTF-8 for 1 character)
+@@ -301,6 +292,7 @@ cifs_utf16_bytes(const __le16 *from, int maxbytes,
+ 	int i;
+ 	int charlen, outlen = 0;
+ 	int maxwords = maxbytes / 2;
++	bool utf8 = !strcmp(codepage->charset, "utf8");
+ 	char tmp[NLS_MAX_CHARSET_SIZE];
+ 	__u16 ftmp[3];
+ 
+@@ -317,7 +309,7 @@ cifs_utf16_bytes(const __le16 *from, int maxbytes,
+ 		else
+ 			ftmp[2] = 0;
+ 
+-		charlen = cifs_mapchar(tmp, ftmp, codepage, NO_MAP_UNI_RSVD);
++		charlen = cifs_mapchar(tmp, ftmp, codepage, NO_MAP_UNI_RSVD, utf8);
+ 		outlen += charlen;
+ 	}
+ 
+-- 
+2.56.1
+

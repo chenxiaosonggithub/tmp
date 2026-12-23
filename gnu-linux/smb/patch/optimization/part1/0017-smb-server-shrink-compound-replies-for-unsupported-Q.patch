@@ -1,8 +1,8 @@
-From fcecfcd6597b15c01e1f1c8bea6b93135b863273 Mon Sep 17 00:00:00 2001
+From a330067161af4ea28c8f757d0eb8bc71b0221992 Mon Sep 17 00:00:00 2001
 From: Youling Tang <tangyouling@kylinos.cn>
 Date: Thu, 17 Dec 2026 01:24:42 +0800
-Subject: [RFC PATCH v2 17/17] smb/server: shrink compound replies for
- unsupported QUERY_INFO classes
+Subject: [PATCH 17/17] smb/server: shrink compound replies for unsupported
+ QUERY_INFO classes
 
 Memory Savings:
 
@@ -42,7 +42,7 @@ Signed-off-by: ChenXiaoSong <chenxiaosong@kylinos.cn>
  1 file changed, 6 insertions(+), 32 deletions(-)
 
 diff --git a/fs/smb/server/smb2pdu.c b/fs/smb/server/smb2pdu.c
-index df1ae45155ee..3a52f00b1d40 100644
+index 78e53ce1e8a1..74d2cb109e07 100644
 --- a/fs/smb/server/smb2pdu.c
 +++ b/fs/smb/server/smb2pdu.c
 @@ -1043,7 +1043,7 @@ static size_t smb2_ioctl_rsp_bound(const struct smb_version_values *vals,
@@ -115,5 +115,5 @@ index df1ae45155ee..3a52f00b1d40 100644
  	default:
  		return 0;
 -- 
-2.54.0
+2.56.1
 

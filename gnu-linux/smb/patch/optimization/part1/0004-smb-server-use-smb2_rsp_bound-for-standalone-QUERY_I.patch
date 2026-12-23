@@ -1,7 +1,7 @@
-From bc808c696b55db2e1caa20cd3cdc50a2f7746a69 Mon Sep 17 00:00:00 2001
+From 2a3f8d9a4e5dd5dd7f877ebaa55db108296fb30f Mon Sep 17 00:00:00 2001
 From: ChenXiaoSong <chenxiaosong@kylinos.cn>
 Date: Sun, 13 Dec 2026 06:45:13 +0000
-Subject: [RFC PATCH v2 04/17] smb/server: use smb2_rsp_bound() for standalone
+Subject: [PATCH 04/17] smb/server: use smb2_rsp_bound() for standalone
  QUERY_INFO requests
 
 smb2_allocate_rsp_buf() sets the reply buffer size for standalone
@@ -20,7 +20,7 @@ Signed-off-by: ChenXiaoSong <chenxiaosong@kylinos.cn>
  1 file changed, 36 insertions(+), 50 deletions(-)
 
 diff --git a/fs/smb/server/smb2pdu.c b/fs/smb/server/smb2pdu.c
-index 223a53212189..5800586b651b 100644
+index 0657c4e358b9..704565f27981 100644
 --- a/fs/smb/server/smb2pdu.c
 +++ b/fs/smb/server/smb2pdu.c
 @@ -1005,27 +1005,35 @@ static void smb2_update_lock_sequence(struct ksmbd_work *work,
@@ -164,5 +164,5 @@ index 223a53212189..5800586b651b 100644
  
  	work->response_buf = kvzalloc(sz + pad_sz, KSMBD_DEFAULT_GFP);
 -- 
-2.54.0
+2.56.1
 

@@ -1,0 +1,100 @@
+From b57238f26d6f95f724fc137ab049097ced4995f8 Mon Sep 17 00:00:00 2001
+From: ChenXiaoSong <chenxiaosong@kylinos.cn>
+Date: Mon, 21 Dec 2026 05:23:53 +0800
+Subject: [PATCH 2/9] smb/server: match literal veto suffixes directly during
+ readdir
+
+A share can exclude names matching patterns such as "*.tmp". During
+a directory scan, veto_match() retries each literal suffix at every
+possible position in every name, even for entries that will not
+match the search pattern.
+
+Record the suffix length when parsing a veto rule with one leading
+star and no other wildcard. Compare just the last bytes of directory
+entries long enough to match. Keep the comparison case sensitive and
+bounded by the supplied name length. All other patterns still use
+veto_match().
+
+Key Test Steps:
+
+  # Server (ksmbd exports /tmp/s_test as "test")
+  # Set veto files to the slash-delimited list below.
+  rules='/*.bak/*.tmp/*.swp/*.part/*.private.pdf/'
+  rules=$rules'draft-?.pdf/internal*review*.pdf/secret.pdf/'
+  python: d = Path("/tmp/s_test/ea-bench")
+          d.mkdir()
+          ext = {0:"pdf", 25:"private.pdf", 50:"PRIVATE.pdf",
+                 75:"TMP", 10:"bak", 30:"tmp", 40:"swp", 60:"part"}
+          for i in range(20000):
+              x = ("jpg", "csv", "xlsx", "txt")[i % 4]
+              x = ext.get(i % 100, x)
+              s = f"project-{i%47:02d}-2026-12-{1+i%28:02d}"
+              (d / f"{s}-report-revision-{i:06d}.{x}").touch()
+
+  # Client (SMB 3.1.1, open and close ea-bench for each scan)
+  C program: smb2_connect_share(ctx, server, "test", "root");
+             q.file_information_class =
+                     SMB2_FILE_ID_FULL_DIRECTORY_INFORMATION;
+             q.output_buffer_length = 65536;
+             q.name = pattern;
+             /* Query until STATUS_NO_MORE_FILES. */
+             wait_for(smb2_cmd_query_directory_async(ctx, &q,
+                                                      result, tag));
+
+Test Results (two 4-vCPU VMs):
+
+  Median scans/s over eight pairs of 15-second runs, alternating
+  module order on the same directory with the same veto rules.
+
+  Mode   Pattern   Before   After      Gain
+  ext4   *.pdf      90.19  186.49  +106.78%
+  ext4   *          19.45   21.16    +8.78%
+  tmpfs  *.pdf      89.04  186.10  +109.00%
+  tmpfs  *          20.66   22.44    +8.62%
+---
+ fs/smb/server/mgmt/share_config.c | 14 +++++++++++++-
+ 1 file changed, 13 insertions(+), 1 deletion(-)
+
+diff --git a/fs/smb/server/mgmt/share_config.c b/fs/smb/server/mgmt/share_config.c
+index 33714cbdc228..d87f3a53cff1 100644
+--- a/fs/smb/server/mgmt/share_config.c
++++ b/fs/smb/server/mgmt/share_config.c
+@@ -27,6 +27,7 @@ static DECLARE_RWSEM(shares_table_lock);
+ 
+ struct ksmbd_veto_pattern {
+ 	char			*pattern;
++	size_t			suffix_len;
+ 	struct list_head	list;
+ };
+ 
+@@ -172,6 +173,10 @@ static int parse_veto_list(struct ksmbd_share_config *share,
+ 			return -ENOMEM;
+ 		}
+ 
++		/* A single leading '*' anchors a literal suffix at the end. */
++		if (p->pattern[0] == '*' && !strpbrk(p->pattern + 1, "*?"))
++			p->suffix_len = sz - 1;
++
+ 		list_add(&p->list, &share->veto_list);
+ 
+ 		if (sz == veto_list_sz)
+@@ -427,8 +432,15 @@ bool ksmbd_share_veto_filename_len(struct ksmbd_share_config *share,
+ 	struct ksmbd_veto_pattern *p;
+ 
+ 	list_for_each_entry(p, &share->veto_list, list) {
+-		if (veto_match(p->pattern, name, len))
++		size_t suffix = p->suffix_len;
++
++		if (suffix) {
++			if (len >= suffix &&
++			    !memcmp(name + (len - suffix), p->pattern + 1, suffix))
++				return true;
++		} else if (veto_match(p->pattern, name, len)) {
+ 			return true;
++		}
+ 	}
+ 	return false;
+ }
+-- 
+2.56.1
+

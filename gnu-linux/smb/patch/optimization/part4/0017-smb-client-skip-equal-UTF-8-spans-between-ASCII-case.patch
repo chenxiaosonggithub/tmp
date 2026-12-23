@@ -1,0 +1,105 @@
+From 70c5832d9bfae2cca6f4ee9821535d3c33d391aa Mon Sep 17 00:00:00 2001
+From: ChenXiaoSong <chenxiaosong@kylinos.cn>
+Date: Wed, 23 Dec 2026 15:30:47 +0800
+Subject: [PATCH 17/22] smb/client: skip equal UTF-8 spans between ASCII case
+ differences
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+cifs_ci_compare() skips a common prefix if the first differing
+bytes are ASCII. A case change near the start of a long name
+still sends the rest through two character conversions per pair,
+including any identical multibyte text.
+
+Keep comparing equal bytes and fold differing ASCII bytes in
+place. On a non-ASCII difference the scan may be in the middle
+of a character. Resume decoding just after the last ASCII pair
+that differed only in case, or at the start if there was none.
+Keep the existing hash and non-UTF-8 paths.
+
+Measure median cached fstatat calls per second in 18-second runs.
+Reboot both guests per build, then alternate cifs modules on one
+boot. Check inode numbers and sizes, with no new SMB creates,
+closes, directory queries or info queries during each sample.
+Cyrillic names exercise the fallback from the first byte.
+The fallback is slightly slower in all six crossover pairs.
+
+Key Test Steps:
+
+  # Server (ksmbd exports /tmp/s_test on tmpfs as "test")
+  python: d = Path("/tmp/s_test/lookup-bench")
+          d.mkdir()
+          doc = "Project-%04d-Quarterly-Report-Engineering-Design-"
+          doc += "Review-Meeting-Minutes-Revision-Final.pdf"
+          mix = "Project-%04d-项目资料-工程设计评审会议纪要-"
+          mix += "需求分析与性能测试报告-修订版-Final.docx"
+          plan = "сводка-проекта-планирование-"
+          plan += "испытаний-%04d.txt"
+          for i in range(128):
+              for fmt in (doc, mix, plan):
+                  (d / (fmt % i)).write_bytes(bytes(i + 1))
+
+  # Client (CPU 1, prime names in their original spelling)
+  opts=vers=3.1.1,username=root,nosharesock,cache=strict,nounix
+  opts=$opts,nocase,iocharset=utf8,actimeo=600
+  mount -t cifs "//$server_ip/test" /mnt -o "$opts"
+  # Use uppercase aliases for all three sets.
+  C program: fd = open("/mnt/lookup-bench", O_RDONLY | O_DIRECTORY);
+             for (i = 0; i < 128; i++)
+                     fstatat(fd, aliases[i], &st, 0);
+  umount /mnt
+
+Test Results (two 4-vCPU VMs):
+
+  Mode    Lookup    N  Before (calls/s)  After (calls/s)  Gain
+  reboot  ASCII     4  1,004,590         1,230,386        +22.48%
+  reboot  Mixed     4  750,689           1,108,747        +47.70%
+  reboot  Cyrillic  4  768,285           752,467          -2.06%
+  cross   ASCII     6  1,008,954         1,229,763        +21.88%
+  cross   Mixed     6  748,701           1,119,380        +49.51%
+  cross   Cyrillic  6  769,004           756,448          -1.63%
+---
+ fs/smb/client/dir.c | 24 ++++++++++++++++++------
+ 1 file changed, 18 insertions(+), 6 deletions(-)
+
+diff --git a/fs/smb/client/dir.c b/fs/smb/client/dir.c
+index 0f8ed55e1c8f..9236bf0e7fd2 100644
+--- a/fs/smb/client/dir.c
++++ b/fs/smb/client/dir.c
+@@ -1078,14 +1078,26 @@ static int cifs_ci_compare(const struct dentry *dentry,
+ 
+ 	utf8 = !strcmp(codepage->charset, "utf8");
+ 	if (utf8) {
++		unsigned int j;
++
+ 		/*
+-		 * A shared prefix ending before two ASCII bytes cannot
+-		 * split a UTF-8 character. Otherwise decode from the start.
++		 * Skip identical bytes and fold differing ASCII bytes.
++		 * If a difference splits a multibyte character, decode from
++		 * the last known boundary, just after an ASCII pair.
+ 		 */
+-		while (i < len && str[i] == name->name[i])
+-			i++;
+-		if (i < len && (!isascii(str[i]) || !isascii(name->name[i])))
+-			i = 0;
++		for (j = 0; j < len; j++) {
++			unsigned char a = str[j], b = name->name[j];
++
++			if (a == b)
++				continue;
++			if (!isascii(a) || !isascii(b))
++				break;
++			if (toupper(a) != toupper(b))
++				return 1;
++			i = j + 1;
++		}
++		if (j == len)
++			return 0;
+ 	}
+ 
+ 	for (; i < len; i += l1) {
+-- 
+2.56.1
+

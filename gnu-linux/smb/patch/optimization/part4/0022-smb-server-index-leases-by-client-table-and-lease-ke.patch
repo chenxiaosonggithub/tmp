@@ -1,0 +1,126 @@
+From 744784c65fdfb788877f49a353a1bce49d8786cc Mon Sep 17 00:00:00 2001
+From: ChenXiaoSong <chenxiaosong@kylinos.cn>
+Date: Wed, 23 Dec 2026 17:32:09 +0800
+Subject: [PATCH 22/22] smb/server: index leases by client table and lease key
+
+Checking a new lease key for reuse on another inode scans every
+lease for the client under lease_list_lock. Looking up a lease
+break acknowledgment searches the same list.
+
+Hash the client table and lease key to select a bucket, then
+compare both the table and the full key. Keep both lists in the
+same insertion order under the existing lock so the first match
+is unchanged. Leave the per-client list in place for iteration.
+
+Test with two 4-vCPU QEMU guests, ksmbd on tmpfs and SMB 3.1.1
+with cache=strict and closetimeo=0. Hold 8192 (many) or 8 (few)
+leased files open while repeatedly opening and closing 128 other
+files. Check one SMB CREATE and CLOSE per pair. Separately verify
+that a second mount can break a write lease.
+
+Median open/close pairs per second, pinned to CPU 1, 12 s per run
+
+  Test         Runs       Before        After     Change
+  reboot many     3       3545.6       4561.6    +28.66%
+  reboot few      3       4768.0       4624.2     -3.02%
+  cross many      2       3061.0       4243.0    +38.61%
+  cross few       2       3702.4       4125.0    +11.41%
+
+Reboot both guests for each version, then alternate the two
+modules on the same boot in both orders (cross).
+
+OpenAI Codex helped identify the repeated scans, implement the
+change, run the benchmarks and prepare this message.
+---
+ fs/smb/server/oplock.c | 21 +++++++++++++++++----
+ fs/smb/server/oplock.h |  1 +
+ 2 files changed, 18 insertions(+), 4 deletions(-)
+
+diff --git a/fs/smb/server/oplock.c b/fs/smb/server/oplock.c
+index d66baf0a8624..ca64fc8a1428 100644
+--- a/fs/smb/server/oplock.c
++++ b/fs/smb/server/oplock.c
+@@ -6,6 +6,8 @@
+ 
+ #include <linux/moduleparam.h>
+ #include <linux/err.h>
++#include <linux/hashtable.h>
++#include <linux/jhash.h>
+ 
+ #include "glob.h"
+ #include "oplock.h"
+@@ -19,6 +21,7 @@
+ #include "server.h"
+ 
+ static LIST_HEAD(lease_table_list);
++static DEFINE_HASHTABLE(lease_keys, 10);
+ static DEFINE_RWLOCK(lease_list_lock);
+ static DEFINE_MUTEX(lease_break_timer_lock);
+ static unsigned long lease_break_timer_next;
+@@ -197,12 +200,20 @@ static void schedule_lease_break_timer(unsigned long timeout)
+ 	mutex_unlock(&lease_break_timer_lock);
+ }
+ 
++/* The table identifies the client and stays pinned by its leases. */
++static u32 lease_hash(const struct lease_table *lb, const void *key)
++{
++	return jhash(key, SMB2_LEASE_KEY_SIZE, hash_ptr(lb, 32));
++}
++
++/* The caller holds lease_list_lock for write. */
+ static void lease_add_table(struct lease *lease, struct lease_table *lb)
+ {
+ 	lease_get(lease);
+ 	lease->l_lb = lb;
+ 	spin_lock(&lb->lb_lock);
+ 	list_add_rcu(&lease->l_entry, &lb->lease_list);
++	hash_add(lease_keys, &lease->key_entry, lease_hash(lb, lease->lease_key));
+ 	spin_unlock(&lb->lb_lock);
+ }
+ 
+@@ -225,6 +236,7 @@ static void lease_del_table(struct lease *lease)
+ 		return;
+ 	}
+ 
++	hash_del(&lease->key_entry);
+ 	list_del_init(&lease->l_entry);
+ 	lease->l_lb = NULL;
+ 	spin_unlock(&lb->lb_lock);
+@@ -1703,8 +1715,8 @@ int find_same_lease_key(struct ksmbd_conn *conn, struct ksmbd_inode *ci,
+ 	return 0;
+ 
+ found:
+-	list_for_each_entry(lease, &lb->lease_list, l_entry) {
+-		if (lease->ci == ci)
++	hash_for_each_possible(lease_keys, lease, key_entry, lease_hash(lb, lctx->lease_key)) {
++		if (lease->l_lb != lb || lease->ci == ci)
+ 			continue;
+ 		if (!memcmp(lease->lease_key, lctx->lease_key,
+ 			    SMB2_LEASE_KEY_SIZE)) {
+@@ -2716,8 +2728,9 @@ struct oplock_info *lookup_lease_in_table(struct ksmbd_conn *conn,
+ 	return NULL;
+ 
+ found:
+-	list_for_each_entry(lease, &lt->lease_list, l_entry) {
+-		if (memcmp(lease->lease_key, lease_key, SMB2_LEASE_KEY_SIZE))
++	hash_for_each_possible(lease_keys, lease, key_entry, lease_hash(lt, lease_key)) {
++		if (lease->l_lb != lt ||
++		    memcmp(lease->lease_key, lease_key, SMB2_LEASE_KEY_SIZE))
+ 			continue;
+ 		spin_lock(&lease->lock);
+ 		if (!(lease->state & (SMB2_LEASE_HANDLE_CACHING_LE |
+diff --git a/fs/smb/server/oplock.h b/fs/smb/server/oplock.h
+index 945effd5240a..36f604dcd9ed 100644
+--- a/fs/smb/server/oplock.h
++++ b/fs/smb/server/oplock.h
+@@ -56,6 +56,7 @@ struct lease {
+ 	struct ksmbd_inode	*ci;
+ 	struct lease_table	*l_lb;
+ 	struct list_head	l_entry;
++	struct hlist_node	key_entry;
+ 	struct list_head	open_list;
+ 	spinlock_t		lock;
+ 	atomic_t		refcount;
+-- 
+2.56.1
+

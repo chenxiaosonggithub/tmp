@@ -1,0 +1,131 @@
+From 2af2247a69d16d3ba9b47d58a77f619814018b08 Mon Sep 17 00:00:00 2001
+From: ChenXiaoSong <chenxiaosong@kylinos.cn>
+Date: Mon, 21 Dec 2026 01:49:45 +0800
+Subject: [PATCH 7/9] smb/client: store only the fields needed to emit cached
+ dirents
+
+The completed directory cache only needs the file ID, type, name and
+position to replay each entry. Keeping a full cifs_fattr and a separate
+allocation for the name makes large directories expensive to scan.
+
+Keep cf_uniqueid and cf_dtype in the cached entry and store the name
+inline. This removes one allocation per entry. Keep the terminating
+NUL, the original 64-bit ID and the existing position and index logic.
+
+Memory Savings:
+
+  On x86-64 the entry shrinks from 168 to 40 bytes before the name.
+  For 131,072 eight-byte names, including the unchanged sparse index,
+  open_dirs reports 23,216,128 bytes before and 6,438,912 bytes after.
+  This saves 16 MiB (72.27%) before allocator rounding.
+
+Key Test Steps:
+
+  # Server (ksmbd exports /tmp/s_test as "test")
+  python: d = Path("/tmp/s_test/cdbench/bulk")  # on tmpfs
+          d.mkdir()
+          for i in range(131072):
+              (d / f"{i:08d}").touch()
+
+  # Client (complete scans of the same warm directory)
+  opts=vers=3.1.1,username=root,nosharesock,nounix,cache=none
+  opts=$opts,iocharset=utf8,actimeo=600
+  mount -t cifs "//$server_ip/test" /mnt -o "$opts"
+  C program: int fd = open("/mnt/cdbench/bulk", O_RDONLY | O_DIRECTORY);
+             while (syscall(SYS_getdents64, fd, buf, size) > 0)
+                 /* consume records */;
+             close(fd);
+  umount /mnt
+
+Test Results (two 4-vCPU VMs):
+
+  Median full scans/s over nine runs of at least 20 seconds each.
+
+  Files    Buffer  Readers     Before      After        Gain
+  131072   32 KiB        1      85.76     182.31    +112.59%
+  131072   32 KiB        4     257.50     786.02    +205.25%
+  131072    4 KiB        1      82.34     169.44    +105.79%
+  131072    4 KiB        4     201.39     648.55    +222.03%
+      32   32 KiB        1  257719.26  258145.20      +0.17%
+---
+ fs/smb/client/cached_dir.c |  1 -
+ fs/smb/client/cached_dir.h |  7 ++++---
+ fs/smb/client/readdir.c    | 19 +++++++------------
+ 3 files changed, 11 insertions(+), 16 deletions(-)
+
+diff --git a/fs/smb/client/cached_dir.c b/fs/smb/client/cached_dir.c
+index ee18077d7fe1..83993308b8b3 100644
+--- a/fs/smb/client/cached_dir.c
++++ b/fs/smb/client/cached_dir.c
+@@ -761,7 +761,6 @@ static void free_cached_dir(struct cached_fid *cfid)
+ 	kvfree(cfid->dirents.index);
+ 	list_for_each_entry_safe(dirent, q, &cfid->dirents.entries, entry) {
+ 		list_del(&dirent->entry);
+-		kfree(dirent->name);
+ 		kfree(dirent);
+ 	}
+ 
+diff --git a/fs/smb/client/cached_dir.h b/fs/smb/client/cached_dir.h
+index 5eb3a8135d56..8d943823dae8 100644
+--- a/fs/smb/client/cached_dir.h
++++ b/fs/smb/client/cached_dir.h
+@@ -11,10 +11,11 @@
+ 
+ struct cached_dirent {
+ 	struct list_head entry;
+-	char *name;
+-	int namelen;
+ 	loff_t pos;
+-	struct cifs_fattr fattr;
++	u64 uniqueid;
++	unsigned int dtype;
++	int namelen;
++	char name[];
+ };
+ 
+ struct cached_dirents {
+diff --git a/fs/smb/client/readdir.c b/fs/smb/client/readdir.c
+index e5416b26a8c5..eb89a73e8585 100644
+--- a/fs/smb/client/readdir.c
++++ b/fs/smb/client/readdir.c
+@@ -969,8 +969,7 @@ static void emit_cached_dirents(struct cached_dirents *cde,
+ 		 */
+ 		ctx->pos = dirent->pos;
+ 		rc = dir_emit(ctx, dirent->name, dirent->namelen,
+-			      dirent->fattr.cf_uniqueid,
+-			      dirent->fattr.cf_dtype);
++			      dirent->uniqueid, dirent->dtype);
+ 		if (!rc)
+ 			return;
+ 		ctx->pos++;
+@@ -1021,21 +1020,17 @@ static bool add_cached_dirent(struct cached_dirents *cde,
+ 		cde->is_failed = 1;
+ 		return false;
+ 	}
+-	de = kzalloc_obj(*de, GFP_ATOMIC);
++	de = kmalloc_flex(*de, name, namelen + 1, GFP_ATOMIC);
+ 	if (de == NULL) {
+ 		cde->is_failed = 1;
+ 		return false;
+ 	}
+-	de->namelen = namelen;
+-	de->name = kstrndup(name, namelen, GFP_ATOMIC);
+-	if (de->name == NULL) {
+-		kfree(de);
+-		cde->is_failed = 1;
+-		return false;
+-	}
+ 	de->pos = ctx->pos;
+-
+-	memcpy(&de->fattr, fattr, sizeof(struct cifs_fattr));
++	de->uniqueid = fattr->cf_uniqueid;
++	de->dtype = fattr->cf_dtype;
++	de->namelen = namelen;
++	memcpy(de->name, name, namelen);
++	de->name[namelen] = '\0';
+ 
+ 	list_add_tail(&de->entry, &cde->entries);
+ 	/* update accounting */
+-- 
+2.56.1
+

@@ -1,7 +1,7 @@
-From c095f19a40b9295be78e68be338dc767e6e48791 Mon Sep 17 00:00:00 2001
+From 89e3afd3674133415d492117cf1c7cf10a94ce25 Mon Sep 17 00:00:00 2001
 From: ChenXiaoSong <chenxiaosong@kylinos.cn>
 Date: Sat, 12 Dec 2026 20:48:09 +0800
-Subject: [RFC PATCH v2 08/17] smb/server: bound variable IOCTL replies by
+Subject: [PATCH 08/17] smb/server: bound variable IOCTL replies by
  MaxOutputResponse
 
 Memory Savings:
@@ -52,7 +52,7 @@ Signed-off-by: ChenXiaoSong <chenxiaosong@kylinos.cn>
  1 file changed, 33 insertions(+), 17 deletions(-)
 
 diff --git a/fs/smb/server/smb2pdu.c b/fs/smb/server/smb2pdu.c
-index 9b71b882ed2e..61d15fb07186 100644
+index 815c7860f152..7efcbacdde33 100644
 --- a/fs/smb/server/smb2pdu.c
 +++ b/fs/smb/server/smb2pdu.c
 @@ -1004,6 +1004,37 @@ static void smb2_update_lock_sequence(struct ksmbd_work *work,
@@ -120,5 +120,5 @@ index 9b71b882ed2e..61d15fb07186 100644
  	case SMB2_QUERY_DIRECTORY: {
  		const struct smb2_query_directory_req *req = (const void *)hdr;
 -- 
-2.54.0
+2.56.1
 

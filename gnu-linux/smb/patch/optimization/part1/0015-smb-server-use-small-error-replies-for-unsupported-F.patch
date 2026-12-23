@@ -1,8 +1,8 @@
-From b0afe590d51c74eca0c78440948bc418c40b2232 Mon Sep 17 00:00:00 2001
+From ba71fb0a84f6c249b3f24d20ba70c19ec12116cd Mon Sep 17 00:00:00 2001
 From: ChenXiaoSong <chenxiaosong@kylinos.cn>
 Date: Thu, 17 Dec 2026 01:12:54 +0800
-Subject: [RFC PATCH v2 15/17] smb/server: use small error replies for
- unsupported FSCTLs
+Subject: [PATCH 15/17] smb/server: use small error replies for unsupported
+ FSCTLs
 
 Memory Savings:
 
@@ -44,7 +44,7 @@ Signed-off-by: ChenXiaoSong <chenxiaosong@kylinos.cn>
  1 file changed, 8 insertions(+)
 
 diff --git a/fs/smb/server/smb2pdu.c b/fs/smb/server/smb2pdu.c
-index 0de7b5ff156b..303f2f27f34b 100644
+index e3853a6f040b..0aa3b6a0ebae 100644
 --- a/fs/smb/server/smb2pdu.c
 +++ b/fs/smb/server/smb2pdu.c
 @@ -1010,6 +1010,14 @@ static size_t smb2_ioctl_rsp_bound(const struct smb_version_values *vals,
@@ -63,5 +63,5 @@ index 0de7b5ff156b..303f2f27f34b 100644
  	case FSCTL_SET_COMPRESSION:
  	case FSCTL_CREATE_OR_GET_OBJECT_ID:
 -- 
-2.54.0
+2.56.1
 

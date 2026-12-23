@@ -1,8 +1,8 @@
-From 0e1ba61859c1748a10dfc381e3e7643958553555 Mon Sep 17 00:00:00 2001
+From 1384ec5e93b326e240cd750d3a8de57748a3e17c Mon Sep 17 00:00:00 2001
 From: ChenXiaoSong <chenxiaosong@kylinos.cn>
 Date: Sun, 13 Dec 2026 03:24:34 +0000
-Subject: [RFC PATCH v2 01/17] smb/server: size directory replies by the
- requested output length
+Subject: [PATCH 01/17] smb/server: size directory replies by the requested
+ output length
 
 Memory Savings:
 
@@ -40,7 +40,7 @@ Signed-off-by: ChenXiaoSong <chenxiaosong@kylinos.cn>
  1 file changed, 21 insertions(+), 6 deletions(-)
 
 diff --git a/fs/smb/server/smb2pdu.c b/fs/smb/server/smb2pdu.c
-index da42fab68feb..9d1cb38d867b 100644
+index 7539955cc294..3344dc575f14 100644
 --- a/fs/smb/server/smb2pdu.c
 +++ b/fs/smb/server/smb2pdu.c
 @@ -1033,9 +1033,9 @@ static size_t smb2_query_info_rsp_bound(u8 info_type, u8 file_info_class)
@@ -106,5 +106,5 @@ index da42fab68feb..9d1cb38d867b 100644
  
  	work->response_buf = kvzalloc(sz + pad_sz, KSMBD_DEFAULT_GFP);
 -- 
-2.54.0
+2.56.1
 

@@ -1,8 +1,7 @@
-From 8f613833c3f8e603c87cd4716845f35a65678678 Mon Sep 17 00:00:00 2001
+From 64a6e4f77db3db713480cc482771c726534a0f3e Mon Sep 17 00:00:00 2001
 From: ChenXiaoSong <chenxiaosong@kylinos.cn>
 Date: Sun, 13 Dec 2026 07:15:10 +0000
-Subject: [RFC PATCH v2 06/17] smb/server: bound compound reply space for short
- reads
+Subject: [PATCH 06/17] smb/server: bound compound reply space for short reads
 
 Memory Savings:
 
@@ -46,7 +45,7 @@ Signed-off-by: ChenXiaoSong <chenxiaosong@kylinos.cn>
  1 file changed, 11 insertions(+)
 
 diff --git a/fs/smb/server/smb2pdu.c b/fs/smb/server/smb2pdu.c
-index 21908a894331..52ba347e1880 100644
+index 1c8505a91178..04d0d6ab04f9 100644
 --- a/fs/smb/server/smb2pdu.c
 +++ b/fs/smb/server/smb2pdu.c
 @@ -1062,6 +1062,17 @@ static size_t smb2_rsp_bound(const struct smb_version_values *vals,
@@ -68,5 +67,5 @@ index 21908a894331..52ba347e1880 100644
  		const struct smb2_ioctl_req *req = (const void *)hdr;
  
 -- 
-2.54.0
+2.56.1
 

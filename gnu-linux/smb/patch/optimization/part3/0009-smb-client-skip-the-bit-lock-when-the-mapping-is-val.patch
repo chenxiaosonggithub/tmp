@@ -1,0 +1,76 @@
+From 6e5909dfd40713cf62b1604a65e16d8402fd577e Mon Sep 17 00:00:00 2001
+From: ChenXiaoSong <chenxiaosong@kylinos.cn>
+Date: Mon, 21 Dec 2026 06:13:16 +0800
+Subject: [PATCH 9/9] smb/client: skip the bit lock when the mapping is valid
+ and idle
+
+cifs_loose_read_iter() calls cifs_revalidate_mapping() on every
+read. Even when the mapping is valid, readers of the same file take
+a bit lock, test and clear the invalid bit, then unlock and check
+for waiters.
+
+Sample the flags once and return if both the invalid bit and the
+lock bit are clear. Checking the invalid bit alone would miss the
+window where another task has cleared it but is still invalidating
+the page cache. Use an acquire load to order subsequent accesses
+after a completed invalidation. Keep the existing wait and locked
+recheck whenever either bit is set.
+
+Key Test Steps:
+
+  # Client (ksmbd exports /tmp/s_test as "test")
+  opts=vers=3.1.1,username=root,nosharesock,nounix,iocharset=utf8
+  opts=$opts,actimeo=600,closetimeo=0,cache=loose
+  mount -t cifs "//$server_ip/test" /mnt -o "$opts"
+  mkdir -p /mnt/ea-bench/a/b/c/d/e/f/g/h
+  cd /mnt/ea-bench
+  python: f = open("a/b/c/d/e/f/g/h/payload", "xb")
+          for i in range(1, 769):
+              f.write(i.to_bytes(4, "little") * 1024)
+          f.flush()
+          os.fsync(f.fileno())
+          f.close()
+  # One fd per worker on CPUs 1..N, one warm MiB per worker.
+  C program: int fd = open("a/b/c/d/e/f/g/h/payload", O_RDONLY);
+             off_t pos = ((cpu - 1) * 256 + page) * 4096;
+             pread(fd, buf, 4096, pos);
+             memcmp(buf, expected + pos, 4096);
+  cd /
+  umount /mnt
+
+Test Results (two 4-vCPU VMs):
+
+  Median verified 4 KiB reads/s over eight pairs of 15-second runs
+  alternating module order. No SMB reads during measurement.
+
+  Readers      Before       After      Gain
+        1   1518965.56  1772849.72  +16.71%
+        3   2907838.86  3295250.28  +13.32%
+---
+ fs/smb/client/inode.c | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/fs/smb/client/inode.c b/fs/smb/client/inode.c
+index 70f3a86014a5..3a8c33611b4b 100644
+--- a/fs/smb/client/inode.c
++++ b/fs/smb/client/inode.c
+@@ -2813,6 +2813,16 @@ cifs_revalidate_mapping(struct inode *inode)
+ 	if (IS_SWAPFILE(inode))
+ 		return 0;
+ 
++	/*
++	 * The invalidator clears CIFS_INO_INVALID_MAPPING before dropping
++	 * the cached pages. Sample both bits together so we also wait for
++	 * an invalidation in progress. The acquire pairs with the unlock
++	 * in clear_and_wake_up_bit() below.
++	 */
++	if (!(smp_load_acquire(flags) &
++	      (BIT(CIFS_INO_INVALID_MAPPING) | BIT(CIFS_INO_LOCK))))
++		return 0;
++
+ 	rc = wait_on_bit_lock_action(flags, CIFS_INO_LOCK, cifs_wait_bit_killable,
+ 				     TASK_KILLABLE|TASK_FREEZABLE_UNSAFE);
+ 	if (rc)
+-- 
+2.56.1
+

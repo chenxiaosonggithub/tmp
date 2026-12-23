@@ -1,0 +1,98 @@
+From 48d529f179d3beba901da8288ab8bb804848d81c Mon Sep 17 00:00:00 2001
+From: ChenXiaoSong <chenxiaosong@kylinos.cn>
+Date: Mon, 21 Dec 2026 02:09:30 +0800
+Subject: [PATCH 8/9] smb/client: defer UTF-16 conversion until opening a
+ cached directory
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+open_cached_dir() looks up the local pathname, but converts it to
+UTF-16 before checking the cache. Even a hit pays for a length scan,
+allocation and conversion on every getdents64() call.
+
+Only convert the path when opening a new directory handle. Keep the
+allocation outside cfid_list_lock and use the existing error path to
+drop the new entry and lease reference if allocation fails.
+
+Memory Savings:
+
+  The temporary UTF-16 pathname allocation per cache hit drops to zero.
+  Including the terminator, this saves 406 bytes for the ASCII test
+  path, 166 bytes for the mixed UTF-8 path and 28 for the short path.
+
+Key Test Steps:
+
+  # Server (ksmbd exports /tmp/s_test as "test")
+  python: root = Path("/tmp/s_test/cdbench")  # on tmpfs
+          a = [f"project-{i:02d}-" + "x"*53 for i in range(3)]
+          u = [f"{i:02d}-" + "目录"*10 + "x" for i in range(3)]
+          for d in (root / Path(*a), root / Path(*u), root / "a/b/s"):
+              d.mkdir(parents=True)
+              for i in range(32):
+                  (d / f"{i:08d}").touch()
+
+  # Client (one warm directory per case, 32 KiB buffer)
+  opts=vers=3.1.1,username=root,nosharesock,nounix,cache=none
+  opts=$opts,iocharset=utf8,actimeo=600
+  mount -t cifs "//$server_ip/test" /mnt -o "$opts"
+  C program: int fd = open(dir, O_RDONLY | O_DIRECTORY);
+             while (syscall(SYS_getdents64, fd, buf, 32768) > 0)
+                 /* consume records */;
+             close(fd);
+  umount /mnt
+
+Test Results (two 4-vCPU VMs):
+
+  Median full scans/s over seven runs of at least 18 seconds each.
+
+  Path    Readers     Before      After       Gain
+  ASCII         1   66624.79  286442.67   +329.93%
+  ASCII         4  260085.72  456907.82    +75.68%
+  UTF-8         1  104499.43  291036.93   +178.51%
+  Short         1  253894.56  335236.04    +32.04%
+---
+ fs/smb/client/cached_dir.c | 12 ++++++------
+ 1 file changed, 6 insertions(+), 6 deletions(-)
+
+diff --git a/fs/smb/client/cached_dir.c b/fs/smb/client/cached_dir.c
+index 83993308b8b3..1255cb476298 100644
+--- a/fs/smb/client/cached_dir.c
++++ b/fs/smb/client/cached_dir.c
+@@ -179,15 +179,10 @@ int open_cached_dir(unsigned int xid, struct cifs_tcon *tcon,
+ 	if (!server->ops->new_lease_key)
+ 		return smb_EIO(smb_eio_trace_no_lease_key);
+ 
+-	utf16_path = cifs_convert_path_to_utf16(path, cifs_sb);
+-	if (!utf16_path)
+-		return -ENOMEM;
+-
+ 	spin_lock(&cfids->cfid_list_lock);
+ 	cfid = find_or_create_cached_dir(cfids, path, lookup_only, tcon->max_cached_dirs);
+ 	if (cfid == NULL) {
+ 		spin_unlock(&cfids->cfid_list_lock);
+-		kfree(utf16_path);
+ 		return -ENOENT;
+ 	}
+ 	/*
+@@ -199,11 +194,16 @@ int open_cached_dir(unsigned int xid, struct cifs_tcon *tcon,
+ 		cfid->last_access_time = jiffies;
+ 		spin_unlock(&cfids->cfid_list_lock);
+ 		*ret_cfid = cfid;
+-		kfree(utf16_path);
+ 		return 0;
+ 	}
+ 	spin_unlock(&cfids->cfid_list_lock);
+ 
++	utf16_path = cifs_convert_path_to_utf16(path, cifs_sb);
++	if (!utf16_path) {
++		rc = -ENOMEM;
++		goto out;
++	}
++
+ 	pfid = &cfid->fid;
+ 
+ 	/*
+-- 
+2.56.1
+

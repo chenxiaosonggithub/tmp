@@ -1,0 +1,148 @@
+From 2fed564944fbc7cb25f6a9729bb92360fb5275c7 Mon Sep 17 00:00:00 2001
+From: ChenXiaoSong <chenxiaosong@kylinos.cn>
+Date: Wed, 23 Dec 2026 13:23:50 +0800
+Subject: [PATCH 13/22] smb/server: reject literal suffix mismatches in complex
+ veto rules
+
+A rule like "*-internal-*.bak" makes veto_match() scan the name
+even if it does not end in ".bak". The part after the last star
+has to match the end of the name when that part is literal.
+
+Record the last star's offset and the suffix length at parse time.
+Compare the suffix first. Keep the direct prefix check for a
+single star between literals. If the prefix contains a wildcard,
+run the full matcher on suffix hits, as the prefix length need
+not be the number of bytes matched.
+
+Use two u16 fields and a flag in place of two u32 fields. This
+keeps the rule size unchanged on x86-64. Fall back to the full
+matcher for rules longer than U16_MAX.
+
+Measure median complete scans per second over 18-second runs.
+Reboot both guests for each build, then alternate module order
+on one boot. The first five veto rules hide 200 files each.
+A "*.pdf" query needs veto checks for only 600 of 20,000 names.
+The "*.pdf" slowdown across boots did not recur on the same boot.
+
+Key Test Steps:
+
+  # Server (ksmbd exports /tmp/s_test on tmpfs as "test")
+  # Set veto files to the concatenation of these strings.
+  rules='/*-internal-*.bak/*-draft-*.tmp/project-??-*.part/'
+  rules=$rules'*-private-*.pdf/*.swp/archive-*.tmp/draft-?.pdf/'
+  rules=$rules'secret.pdf/'
+  python: d = Path("/tmp/s_test/dir-bench")
+          d.mkdir()
+          special = {0: ("report", "PDF"), 5: ("private", "pdf"),
+                     10: ("internal", "bak"), 15: ("Internal", "bak"),
+                     20: ("internal", "BAK"), 25: ("PRIVATE", "pdf"),
+                     30: ("draft", "tmp"), 35: ("DRAFT", "tmp"),
+                     40: ("report", "part"), 45: ("report", "PART"),
+                     50: ("report", "swp"), 55: ("draft", "TMP"),
+                     60: ("report", "bak")}
+          for i in range(20000):
+              ext = ("jpg", "csv", "xlsx", "txt")[i%4]
+              t, e = special.get(i % 100, ("report", ext))
+              n = f"project-{i%47:02d}-2026-12-{1+i%28:02d}-"
+              (d / f"{n}{t}-revision-{i:06d}.{e}").touch()
+
+  # Client (libsmb2, six warm-up scans per sample)
+  C program: smb2_set_version(ctx, SMB2_VERSION_0311);
+             smb2_connect_share(ctx, server, "test", "root");
+             o.name = "dir-bench";
+             o.desired_access = SMB2_GENERIC_READ;
+             o.create_options = SMB2_FILE_DIRECTORY_FILE;
+             o.create_disposition = SMB2_FILE_OPEN;
+             wait_for(smb2_cmd_create_async(ctx, &o, result,
+                                            (void *)OPEN));
+             q.file_information_class =
+                     SMB2_FILE_ID_FULL_DIRECTORY_INFORMATION;
+             q.name = pattern;
+             q.output_buffer_length = 65536;
+             memcpy(q.file_id, fid, sizeof(fid));
+             /* Repeat until NO_MORE_FILES. */
+             wait_for(smb2_cmd_query_directory_async(ctx, &q,
+                                                     result,
+                                                     (void *)QUERY));
+             memcpy(c.file_id, fid, sizeof(fid));
+             wait_for(smb2_cmd_close_async(ctx, &c, result,
+                                           (void *)CLOSE));
+
+Test Results (two 4-vCPU VMs):
+
+  Mode    Pattern       N  Before (scans/s)  After (scans/s)  Gain
+  reboot  project-0?-*  4  53.98             75.60            +40.04%
+  reboot  *.pdf         4  219.58            201.39           -8.28%
+  reboot  *             4  19.81             20.08            +1.39%
+  cross   project-0?-*  6  52.98             77.01            +45.36%
+  cross   *.pdf         6  203.40            204.48           +0.53%
+  cross   *             6  19.09             21.23            +11.23%
+---
+ fs/smb/server/mgmt/share_config.c | 35 ++++++++++++++++++-------------
+ 1 file changed, 20 insertions(+), 15 deletions(-)
+
+diff --git a/fs/smb/server/mgmt/share_config.c b/fs/smb/server/mgmt/share_config.c
+index 8b70c936d755..848b484217fd 100644
+--- a/fs/smb/server/mgmt/share_config.c
++++ b/fs/smb/server/mgmt/share_config.c
+@@ -27,8 +27,9 @@ static DECLARE_RWSEM(shares_table_lock);
+ 
+ struct ksmbd_veto_pattern {
+ 	char			*pattern;
+-	u32			prefix_len;
+-	u32			suffix_len;
++	u16			star_offset;
++	u16			suffix_len;
++	bool			literal_prefix;
+ 	struct list_head	list;
+ };
+ 
+@@ -175,11 +176,12 @@ static int parse_veto_list(struct ksmbd_share_config *share,
+ 			return -ENOMEM;
+ 		}
+ 
+-		/* A single '*' anchors the literals on either side. */
+-		star = strpbrk(p->pattern, "*?");
+-		if (star && *star == '*' && star[1] && !strpbrk(star + 1, "*?")) {
+-			p->prefix_len = star - p->pattern;
+-			p->suffix_len = sz - p->prefix_len - 1;
++		/* A literal suffix after the last '*' must match. */
++		star = strrchr(p->pattern, '*');
++		if (sz <= U16_MAX && star && star[1] && !strchr(star + 1, '?')) {
++			p->star_offset = star - p->pattern;
++			p->suffix_len = sz - p->star_offset - 1;
++			p->literal_prefix = strpbrk(p->pattern, "*?") == star;
+ 		}
+ 
+ 		list_add(&p->list, &share->veto_list);
+@@ -440,16 +442,19 @@ bool ksmbd_share_veto_filename_len(struct ksmbd_share_config *share,
+ 		size_t suffix = p->suffix_len;
+ 
+ 		if (suffix) {
+-			size_t prefix = p->prefix_len;
+-			const char *tail = p->pattern + prefix + 1;
+-
+-			if (len >= prefix + suffix &&
+-			    !memcmp(name + (len - suffix), tail, suffix) &&
+-			    (!prefix || !memcmp(name, p->pattern, prefix)))
++			size_t prefix = p->literal_prefix ? p->star_offset : 0;
++			const char *tail = p->pattern + p->star_offset + 1;
++
++			if (len < prefix + suffix ||
++			    memcmp(name + (len - suffix), tail, suffix) ||
++			    (prefix && memcmp(name, p->pattern, prefix)))
++				continue;
++			/* Wildcards before the last '*' still need a full match. */
++			if (p->literal_prefix)
+ 				return true;
+-		} else if (veto_match(p->pattern, name, len)) {
+-			return true;
+ 		}
++		if (veto_match(p->pattern, name, len))
++			return true;
+ 	}
+ 	return false;
+ }
+-- 
+2.56.1
+

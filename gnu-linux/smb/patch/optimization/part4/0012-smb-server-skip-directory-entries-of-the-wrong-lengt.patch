@@ -1,0 +1,111 @@
+From bbcdc667c131788a0e85d53fba8ad321a23b985d Mon Sep 17 00:00:00 2001
+From: ChenXiaoSong <chenxiaosong@kylinos.cn>
+Date: Wed, 23 Dec 2026 13:02:57 +0800
+Subject: [PATCH 12/22] smb/server: skip directory entries of the wrong length
+ without a star
+
+A QUERY_DIRECTORY pattern without '*' can only match names of the
+same length. Even '?' consumes exactly one byte in match_pattern().
+The directory actor still walks the share's veto list for names
+that cannot match.
+
+Record the byte length once after converting the search pattern.
+Reject names of other lengths after updating num_scan. Keep both
+the veto and pattern checks for all potential matches.
+
+Measure median full scans per second in 15-second runs. Reboot both
+guests per build and then alternate module order on one boot. The
+long literal is the project filename for i = 0, with the same byte
+length as many other names. The "*" query is a control.
+
+Key Test Steps:
+
+  # Server (ksmbd exports /tmp/s_test on tmpfs as "test")
+  # Set veto files to the concatenation of these strings.
+  rules='/*.bak/*.tmp/*.swp/*.part/*.private.pdf/draft-?.pdf/'
+  rules=$rules'*internal*.pdf/secret.pdf/Thumbs.db/.DS_Store/'
+  python: d = Path("/tmp/s_test/dir-bench")
+          d.mkdir()
+          ext = {0: "pdf", 25: "private.pdf", 50: "PRIVATE.pdf",
+                 75: "TMP", 10: "bak", 30: "tmp", 40: "swp", 60: "part"}
+          for i in range(20000):
+              s = ext.get(i % 100, ("jpg", "csv", "xlsx", "txt")[i%4])
+              n = f"project-{i%47:02d}-2026-12-{1+i%28:02d}-"
+              (d / f"{n}report-revision-{i:06d}.{s}").touch()
+          (d / "README.txt").touch()
+          for i in range(100):
+              (d / f"index-{i:03d}.csv").touch()
+
+  # Client (libsmb2, six warm-up scans per sample)
+  C program: smb2_set_version(ctx, SMB2_VERSION_0311);
+             smb2_connect_share(ctx, server, "test", "root");
+             o.name = "dir-bench";
+             o.desired_access = SMB2_GENERIC_READ;
+             o.create_options = SMB2_FILE_DIRECTORY_FILE;
+             o.create_disposition = SMB2_FILE_OPEN;
+             wait_for(smb2_cmd_create_async(ctx, &o, result,
+                                            (void *)OPEN));
+             q.file_information_class =
+                     SMB2_FILE_ID_FULL_DIRECTORY_INFORMATION;
+             q.name = pattern;
+             q.output_buffer_length = 65536;
+             memcpy(q.file_id, fid, sizeof(fid));
+             /* Repeat until NO_MORE_FILES. */
+             wait_for(smb2_cmd_query_directory_async(ctx, &q,
+                                                     result,
+                                                     (void *)QUERY));
+             memcpy(c.file_id, fid, sizeof(fid));
+             wait_for(smb2_cmd_close_async(ctx, &c, result,
+                                           (void *)CLOSE));
+
+Test Results (two 4-vCPU VMs):
+
+  Mode    Pattern        N  Before (scans/s)  After (scans/s)  Gain
+  reboot  index-???.csv  4  155.19            330.58           +113.02%
+  reboot  readme.txt     4  155.62            333.76           +114.47%
+  reboot  Long literal   4  143.95            172.89           +20.11%
+  reboot  *              4  20.88             20.36            -2.48%
+  cross   index-???.csv  6  160.93            329.90           +105.00%
+  cross   readme.txt     6  156.68            342.97           +118.90%
+  cross   Long literal   6  150.40            175.37           +16.60%
+  cross   *              6  20.19             19.77            -2.08%
+---
+ fs/smb/server/smb2pdu.c | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/fs/smb/server/smb2pdu.c b/fs/smb/server/smb2pdu.c
+index 82e4d3735f73..b9e6fb9b0f22 100644
+--- a/fs/smb/server/smb2pdu.c
++++ b/fs/smb/server/smb2pdu.c
+@@ -6812,6 +6812,7 @@ struct smb2_query_dir_private {
+ 	int			info_level;
+ 	int			prefix_len;
+ 	int			suffix_len;
++	int			fixed_len;
+ 	bool			literal_prefix;
+ 	bool			suffix_has_qmark;
+ };
+@@ -7068,6 +7069,8 @@ static bool __query_dir(struct dir_context *ctx, const char *name, int namlen,
+ 	if (name_is_dot_dotdot(name, namlen))
+ 		return true;
+ 	d_info->num_scan++;
++	if (priv->fixed_len && namlen != priv->fixed_len)
++		return true;
+ 	if (priv->suffix_len || priv->literal_prefix) {
+ 		int prefix = priv->literal_prefix ? priv->prefix_len : 0;
+ 		int suffix = priv->suffix_len;
+@@ -7287,7 +7290,10 @@ int smb2_query_dir(struct ksmbd_work *work)
+ 	 * prefix still requires a full match.
+ 	 */
+ 	wildcard = strrchr(srch_ptr, '*');
+-	if (wildcard && (wildcard[1] || wildcard != srch_ptr)) {
++	if (!wildcard) {
++		/* Without a star, even '?' consumes exactly one byte. */
++		query_dir_private.fixed_len = strlen(srch_ptr);
++	} else if (wildcard[1] || wildcard != srch_ptr) {
+ 		query_dir_private.prefix_len = wildcard - srch_ptr;
+ 		query_dir_private.suffix_len = strlen(wildcard + 1);
+ 		query_dir_private.suffix_has_qmark = strchr(wildcard + 1, '?');
+-- 
+2.56.1
+

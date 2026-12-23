@@ -1,8 +1,7 @@
-From eb7eb2f4985c8668b826a87ecc95d4d3d971b31b Mon Sep 17 00:00:00 2001
+From 26208cf48f5212ccfb51425290f1d8d1aaf86866 Mon Sep 17 00:00:00 2001
 From: ChenXiaoSong <chenxiaosong@kylinos.cn>
 Date: Sat, 12 Dec 2026 20:50:53 +0800
-Subject: [RFC PATCH v2 07/17] smb/server: bound compound reply space for
- writes
+Subject: [PATCH 07/17] smb/server: bound compound reply space for writes
 
 Memory Savings:
 
@@ -42,7 +41,7 @@ Signed-off-by: ChenXiaoSong <chenxiaosong@kylinos.cn>
  1 file changed, 3 insertions(+)
 
 diff --git a/fs/smb/server/smb2pdu.c b/fs/smb/server/smb2pdu.c
-index 52ba347e1880..9b71b882ed2e 100644
+index 04d0d6ab04f9..815c7860f152 100644
 --- a/fs/smb/server/smb2pdu.c
 +++ b/fs/smb/server/smb2pdu.c
 @@ -1059,6 +1059,9 @@ static size_t smb2_rsp_bound(const struct smb_version_values *vals,
@@ -56,5 +55,5 @@ index 52ba347e1880..9b71b882ed2e 100644
  		*req_size = sizeof(struct smb2_close_req);
  		break;
 -- 
-2.54.0
+2.56.1
 

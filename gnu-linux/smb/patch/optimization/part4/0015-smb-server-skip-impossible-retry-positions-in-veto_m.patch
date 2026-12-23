@@ -1,0 +1,108 @@
+From edb79b1e486f838d359ba8e44af61132a64406b3 Mon Sep 17 00:00:00 2001
+From: ChenXiaoSong <chenxiaosong@kylinos.cn>
+Date: Wed, 23 Dec 2026 14:47:02 +0800
+Subject: [PATCH 15/22] smb/server: skip impossible retry positions in
+ veto_match()
+
+After a mismatch following a star, veto_match() retries the
+remaining pattern one byte later. For rules such as "*~lock*",
+this retries at every byte even if there is no '~' in the name.
+
+When the saved pattern starts with a literal, use strnchr() to
+find its next occurrence. Start one byte past the previous attempt
+to retain overlapping matches. Bound the search by the name length
+and stop at NUL as in the main loop. A leading '?' must still be
+tried at the next byte.
+
+Measure median complete directory scans per second in 18-second
+runs. Reboot both guests per build, then alternate ksmbd modules
+on one boot. Check each response against the expected names.
+Only the project pattern exceeds 5% in both comparisons.
+
+Key Test Steps:
+
+  # Server (ksmbd exports /tmp/s_test on tmpfs as "test")
+  # Use the concatenated strings for veto files.
+  rules='/*-private-*/*~lock*/*internal*/*confidential*/'
+  rules=$rules'*.swp/archive-*.tmp/draft-?.pdf/secret.pdf/'
+  python: d = Path("/tmp/s_test/dir-bench")
+          d.mkdir()
+          tags = ("report.PDF private.pdf internal.bak Internal.bak "
+                  "INTERNAL.BAK PRIVATE.pdf ~lock.tmp ~LOCK.tmp "
+                  "confidential.part Confidential.PART report.swp "
+                  "~LOCK.TMP report.bak").split()
+          for i in range(20000):
+              k, s = "report", ("jpg", "csv", "xlsx", "txt")[i%4]
+              if i%100 <= 60 and i%5 == 0:
+                  k, s = tags[i%100//5].split(".")
+              n = f"project-{i%47:02d}-2026-12-{1+i%28:02d}-{k}"
+              (d / f"{n}-revision-{i:06d}.{s}").touch()
+
+  # Client (libsmb2, six warm-up scans per sample)
+  C program: smb2_set_version(ctx, SMB2_VERSION_0311);
+             smb2_connect_share(ctx, server, "test", "root");
+             o.name = "dir-bench";
+             o.desired_access = SMB2_GENERIC_READ;
+             o.create_options = SMB2_FILE_DIRECTORY_FILE;
+             o.create_disposition = SMB2_FILE_OPEN;
+             wait_for(smb2_cmd_create_async(ctx, &o, result,
+                                            (void *)OPEN));
+             q.file_information_class =
+                     SMB2_FILE_ID_FULL_DIRECTORY_INFORMATION;
+             q.name = pattern;
+             q.output_buffer_length = 65536;
+             memcpy(q.file_id, fid, sizeof(fid));
+             /* Repeat until NO_MORE_FILES. */
+             wait_for(smb2_cmd_query_directory_async(ctx, &q,
+                                                     result,
+                                                     (void *)QUERY));
+             memcpy(c.file_id, fid, sizeof(fid));
+             wait_for(smb2_cmd_close_async(ctx, &c, result,
+                                           (void *)CLOSE));
+
+Test Results (two 4-vCPU VMs):
+
+  Mode    Pattern       N  Before (scans/s)  After (scans/s)  Gain
+  reboot  project-0?-*  4  53.70             60.94            +13.48%
+  reboot  *.pdf         4  198.82            211.17           +6.21%
+  reboot  *             4  19.37             20.05            +3.50%
+  cross   project-0?-*  6  55.08             60.28            +9.43%
+  cross   *.pdf         6  208.49            213.28           +2.30%
+  cross   *             6  19.22             18.83            -2.01%
+---
+ fs/smb/server/mgmt/share_config.c | 17 ++++++++++++-----
+ 1 file changed, 12 insertions(+), 5 deletions(-)
+
+diff --git a/fs/smb/server/mgmt/share_config.c b/fs/smb/server/mgmt/share_config.c
+index 848b484217fd..f433c25e1538 100644
+--- a/fs/smb/server/mgmt/share_config.c
++++ b/fs/smb/server/mgmt/share_config.c
+@@ -413,13 +413,20 @@ static bool veto_match(const char *pattern, const char *name, size_t len)
+ 			if (*s == *p) {
+ 				s++;
+ 				p++;
+-			} else {
+-				if (!star)
++				break;
++			}
++			if (!star)
++				return false;
++
++			/* Retry at the next possible start after the star. */
++			p = pattern;
++			name++;
++			if (*p != '?') {
++				name = strnchr(name, end - name, *p);
++				if (!name)
+ 					return false;
+-				name++;
+-				s = name;
+-				p = pattern;
+ 			}
++			s = name;
+ 			break;
+ 		}
+ 	}
+-- 
+2.56.1
+

@@ -1,8 +1,8 @@
-From 27a79de2f1e08ee7ad55a51d0886059d41d9ecca Mon Sep 17 00:00:00 2001
+From ee85ef71b919f1714469434d3535bc6106058e55 Mon Sep 17 00:00:00 2001
 From: ChenXiaoSong <chenxiaosong@kylinos.cn>
 Date: Sun, 13 Dec 2026 05:10:24 +0000
-Subject: [RFC PATCH v2 02/17] smb/server: use a small reply buffer for
- standalone security queries
+Subject: [PATCH 02/17] smb/server: use a small reply buffer for standalone
+ security queries
 
 Memory Savings:
 
@@ -43,7 +43,7 @@ Signed-off-by: ChenXiaoSong <chenxiaosong@kylinos.cn>
  1 file changed, 6 insertions(+), 6 deletions(-)
 
 diff --git a/fs/smb/server/smb2pdu.c b/fs/smb/server/smb2pdu.c
-index 9d1cb38d867b..cf88e49df67e 100644
+index 3344dc575f14..2f24fed8715e 100644
 --- a/fs/smb/server/smb2pdu.c
 +++ b/fs/smb/server/smb2pdu.c
 @@ -1149,11 +1149,10 @@ int smb2_allocate_rsp_buf(struct ksmbd_work *work)
@@ -62,7 +62,7 @@ index 9d1cb38d867b..cf88e49df67e 100644
  			sz = large_sz;
  	}
  
-@@ -8829,7 +8828,8 @@ static int smb2_get_info_sec(struct ksmbd_work *work,
+@@ -8840,7 +8839,8 @@ static int smb2_get_info_sec(struct ksmbd_work *work,
  		goto err_out;
  
  	/* A compound response pads the descriptor to 8 bytes in this buffer */
@@ -73,5 +73,5 @@ index 9d1cb38d867b..cf88e49df67e 100644
  					 KSMBD_DEFAULT_GFP);
  
 -- 
-2.54.0
+2.56.1
 

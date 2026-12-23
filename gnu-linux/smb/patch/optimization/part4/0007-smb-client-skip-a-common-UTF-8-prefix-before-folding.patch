@@ -1,0 +1,98 @@
+From dfedf4d962ad5e564d013e97fcc2828780d403c7 Mon Sep 17 00:00:00 2001
+From: ChenXiaoSong <chenxiaosong@kylinos.cn>
+Date: Wed, 23 Dec 2026 05:04:11 +0800
+Subject: [PATCH 07/22] smb/client: skip a common UTF-8 prefix before folding
+ dentry names
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Looking up a name with just the extension in a different case
+makes cifs_ci_compare() decode and fold the entire basename twice.
+
+If the first differing bytes are both ASCII, neither can continue
+a UTF-8 sequence. The common bytes therefore decode identically,
+including the bytewise fallback for invalid sequences. Start the
+comparison at the first difference in this case. Otherwise keep
+decoding from the start. Leave the exact match and other NLS
+codepages alone.
+
+Measure median cached lookups per second in 18-second runs. Reboot
+both guests per build, then alternate module order on one boot.
+Verify inode and size and check for unchanged SMB request counts.
+
+Key Test Steps:
+
+  # Server (ksmbd exports /tmp/s_test on tmpfs as "test")
+  python: d = Path("/tmp/s_test/nocase-bench")
+          d.mkdir()
+          long = ("Project-%04d-Quarterly-Report-Engineering-Design-"
+                  "Review-Meeting-Minutes-Revision-Final.pdf")
+          doc = "项目资料-工程设计评审会议纪要-"
+          doc += "修订版-%04d.docx"
+          for i in range(128):
+              for fmt in (doc, long, "Project-%04d-Report.txt"):
+                  (d / (fmt % i)).write_bytes(bytes(i + 1))
+
+  # Client (CPU 1, 256 warm-up passes per sample)
+  opts=vers=3.1.1,username=root,nosharesock,cache=strict,nounix
+  opts=$opts,nocase,iocharset=utf8,actimeo=600
+  mount -t cifs "//$server_ip/test" /mnt -o "$opts"
+  # Prime the original spellings first. Use .DOCX for Extension,
+  # .docx for Exact and uppercase the two ASCII names in full.
+  C program: fd = open("/mnt/nocase-bench", O_RDONLY | O_DIRECTORY);
+             for (i = 0; i < 128; i++)
+                     fstatat(fd, names[i], &st, 0);
+  umount /mnt
+
+Test Results (two 4-vCPU VMs):
+
+  Mode    Lookup       N  Before (calls/s)  After (calls/s)  Gain
+  reboot  Extension    8  677,931           1,135,233        +67.46%
+  reboot  Exact        8  1,208,559         1,217,441        +0.73%
+  reboot  Long ASCII   8  1,028,739         1,062,306        +3.26%
+  reboot  Short ASCII  8  1,681,300         1,715,406        +2.03%
+  cross   Extension    8  677,855           1,142,039        +68.48%
+  cross   Exact        8  1,201,820         1,227,285        +2.12%
+  cross   Long ASCII   8  1,024,378         1,059,747        +3.45%
+  cross   Short ASCII  8  1,669,574         1,706,711        +2.22%
+---
+ fs/smb/client/dir.c | 15 +++++++++++++--
+ 1 file changed, 13 insertions(+), 2 deletions(-)
+
+diff --git a/fs/smb/client/dir.c b/fs/smb/client/dir.c
+index 8c11a05d7be3..4c59f18a0c9a 100644
+--- a/fs/smb/client/dir.c
++++ b/fs/smb/client/dir.c
+@@ -1049,7 +1049,7 @@ static int cifs_ci_compare(const struct dentry *dentry,
+ {
+ 	struct nls_table *codepage = CIFS_SB(dentry->d_sb)->local_nls;
+ 	wchar_t c1, c2;
+-	int i, l1, l2;
++	int i = 0, l1, l2;
+ 	bool utf8;
+ 
+ 	/*
+@@ -1065,7 +1065,18 @@ static int cifs_ci_compare(const struct dentry *dentry,
+ 		return 0;
+ 
+ 	utf8 = !strcmp(codepage->charset, "utf8");
+-	for (i = 0; i < len; i += l1) {
++	if (utf8) {
++		/*
++		 * A shared prefix ending before two ASCII bytes cannot
++		 * split a UTF-8 character. Otherwise decode from the start.
++		 */
++		while (i < len && str[i] == name->name[i])
++			i++;
++		if (i < len && (!isascii(str[i]) || !isascii(name->name[i])))
++			i = 0;
++	}
++
++	for (; i < len; i += l1) {
+ 		l1 = cifs_ci_char2upper(codepage, utf8, &str[i], len - i, &c1);
+ 		l2 = cifs_ci_char2upper(codepage, utf8, &name->name[i],
+ 					len - i, &c2);
+-- 
+2.56.1
+

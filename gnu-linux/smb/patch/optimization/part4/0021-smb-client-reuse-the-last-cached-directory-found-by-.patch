@@ -1,0 +1,134 @@
+From d5b3da316dfb2b9f7c8088c7937d044b443c254b Mon Sep 17 00:00:00 2001
+From: ChenXiaoSong <chenxiaosong@kylinos.cn>
+Date: Wed, 23 Dec 2026 17:25:08 +0800
+Subject: [PATCH 21/22] smb/client: reuse the last cached directory found by
+ dentry
+
+Checking attributes of neighboring files often looks up the same
+parent repeatedly. Each lookup walks the active directory handles
+from the head under cfid_list_lock.
+
+Remember the first matching handle and check its dentry on the
+next lookup. Use the existing lock for both the hint and the list.
+Clear the hint when removing that handle or publishing a dentry,
+since a different path may now match earlier in the list. Retain
+the lease check even on a hit.
+
+On two 4-vCPU QEMU guests, mount a ksmbd tmpfs share over SMB 3.1.1
+with cache=strict and actimeo=600. Warm the directory cache, then
+stat eight files per directory using open directory descriptors.
+Compare 192 directories with max_cached_dirs=256 (many) and four
+with the default limit (small). Check the inode and size per call.
+
+Median fstatat calls per second, pinned to CPU 1, 12 s per run
+
+  Test         Runs       Before        After     Change
+  reboot many     3     919945.0    1995069.9   +116.87%
+  reboot small    3    2194177.2    2238667.1     +2.03%
+  cross many      2     925066.4    2005745.3   +116.82%
+  cross small     2    2222969.6    2268612.0     +2.05%
+
+Reboot both guests for each version, then alternate the two
+modules on the same boot in both orders (cross).
+
+OpenAI Codex helped identify the repeated scans, implement the
+change, run the benchmarks and prepare this message.
+---
+ fs/smb/client/cached_dir.c | 47 ++++++++++++++++++++++++++------------
+ fs/smb/client/cached_dir.h |  1 +
+ 2 files changed, 33 insertions(+), 15 deletions(-)
+
+diff --git a/fs/smb/client/cached_dir.c b/fs/smb/client/cached_dir.c
+index fc12f09f2e40..56b32c235920 100644
+--- a/fs/smb/client/cached_dir.c
++++ b/fs/smb/client/cached_dir.c
+@@ -31,6 +31,8 @@ static void remove_cached_dir(struct cached_fid *cfid)
+ 	struct cached_fids *cfids = cfid->cfids;
+ 
+ 	lockdep_assert_held(&cfids->cfid_list_lock);
++	if (cfids->last_hit == cfid)
++		cfids->last_hit = NULL;
+ 	hash_del(&cfid->path_node);
+ 	list_del(&cfid->entry);
+ 	cfid->on_list = false;
+@@ -274,6 +276,8 @@ int open_cached_dir(unsigned int xid, struct cifs_tcon *tcon,
+ 			}
+ 		}
+ 	}
++	/* Another path can now precede the last match for this dentry. */
++	cfids->last_hit = NULL;
+ 	cfid->dentry = dentry;
+ 	cfid->tcon = tcon;
+ 	spin_unlock(&cfids->cfid_list_lock);
+@@ -456,6 +460,24 @@ int open_cached_dir(unsigned int xid, struct cifs_tcon *tcon,
+ 	return rc;
+ }
+ 
++static struct cached_fid *find_cached_dir_by_dentry(struct cached_fids *cfids,
++						    struct dentry *dentry)
++{
++	struct cached_fid *cfid = cfids->last_hit;
++
++	lockdep_assert_held(&cfids->cfid_list_lock);
++	if (cfid && cfid->dentry == dentry)
++		return cfid;
++
++	list_for_each_entry(cfid, &cfids->entries, entry) {
++		if (cfid->dentry == dentry) {
++			cfids->last_hit = cfid;
++			return cfid;
++		}
++	}
++	return NULL;
++}
++
+ int open_cached_dir_by_dentry(struct cifs_tcon *tcon,
+ 			      struct dentry *dentry,
+ 			      struct cached_fid **ret_cfid)
+@@ -469,21 +491,16 @@ int open_cached_dir_by_dentry(struct cifs_tcon *tcon,
+ 	if (!dentry)
+ 		return -ENOENT;
+ 
+-	spin_lock(&cfids->cfid_list_lock);
+-	list_for_each_entry(cfid, &cfids->entries, entry) {
+-		if (cfid->dentry == dentry) {
+-			if (!is_valid_cached_dir(cfid))
+-				break;
+-			cifs_dbg(FYI, "found a cached file handle by dentry\n");
+-			kref_get(&cfid->refcount);
+-			*ret_cfid = cfid;
+-			cfid->last_access_time = jiffies;
+-			spin_unlock(&cfids->cfid_list_lock);
+-			return 0;
+-		}
+-	}
+-	spin_unlock(&cfids->cfid_list_lock);
+-	return -ENOENT;
++	guard(spinlock)(&cfids->cfid_list_lock);
++	cfid = find_cached_dir_by_dentry(cfids, dentry);
++	if (!cfid || !is_valid_cached_dir(cfid))
++		return -ENOENT;
++
++	cifs_dbg(FYI, "found a cached file handle by dentry\n");
++	kref_get(&cfid->refcount);
++	*ret_cfid = cfid;
++	cfid->last_access_time = jiffies;
++	return 0;
+ }
+ 
+ static void
+diff --git a/fs/smb/client/cached_dir.h b/fs/smb/client/cached_dir.h
+index 1dee877796e0..9353eb454bfa 100644
+--- a/fs/smb/client/cached_dir.h
++++ b/fs/smb/client/cached_dir.h
+@@ -70,6 +70,7 @@ struct cached_fids {
+ 	struct list_head entries;
+ 	struct list_head dying;
+ 	DECLARE_HASHTABLE(paths, 4);
++	struct cached_fid *last_hit;	/* Active entry, protected by cfid_list_lock */
+ 	struct delayed_work laundromat_work;
+ 	/* aggregate accounting for all cached dirents under this tcon */
+ 	atomic_long_t total_dirents_entries;
+-- 
+2.56.1
+

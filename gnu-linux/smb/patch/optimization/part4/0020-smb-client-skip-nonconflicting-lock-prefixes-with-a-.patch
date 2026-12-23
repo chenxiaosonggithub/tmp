@@ -1,0 +1,208 @@
+From 12be45586632390d7d0f10639e4359165994e019 Mon Sep 17 00:00:00 2001
+From: ChenXiaoSong <chenxiaosong@kylinos.cn>
+Date: Wed, 23 Dec 2026 17:19:03 +0800
+Subject: [PATCH 20/22] smb/client: skip nonconflicting lock prefixes with a
+ sparse index
+
+Checking a byte range against the locks on one FID walks the list
+in insertion order. Reordering the list by offset could change the
+first conflict reported to the caller.
+
+Track the maximum exclusive end and sample it every 64 appends.
+Binary search these nondecreasing bounds to skip only prefixes
+ending at or below the requested offset. Continue the existing
+conflict checks from the next lock, even for overlapping ranges
+and out-of-order inserts.
+
+Keep the index under lock_sem. Skip a sample if allocation fails.
+Discard the index before unlocking since entries may disappear or
+move on rollback. The old upper bound remains safe for surviving
+locks, though frequent unlocks can limit the benefit.
+
+Test with two 4-vCPU QEMU guests and a ksmbd tmpfs share mounted
+with SMB 3.1.1, cache=strict and forcemand. Lock every other byte
+in increasing order. Have a child query those locks in permuted
+order and check each owner and range. Use 4096 locks (many) and
+8 locks (few). No SMB lock requests occur during timing.
+
+Median F_GETLK calls per second, pinned to CPU 1, 12 s per run
+
+  Test         Runs       Before        After     Change
+  reboot many     3     181020.8    2864098.6  +1482.19%
+  reboot few      3    4906272.0    4877407.3     -0.59%
+  cross many      2     157534.1    2898398.7  +1739.86%
+  cross few       2    4910097.2    4914132.9     +0.08%
+
+Reboot both guests for each version, then alternate the two
+modules on the same boot in both orders (cross).
+
+OpenAI Codex helped identify the repeated scans, implement the
+change, run the benchmarks and prepare this message.
+---
+ fs/smb/client/cifsglob.h | 21 ++++++++++++++
+ fs/smb/client/file.c     | 63 ++++++++++++++++++++++++++++++++++++++--
+ fs/smb/client/smb2file.c |  1 +
+ 3 files changed, 82 insertions(+), 3 deletions(-)
+
+diff --git a/fs/smb/client/cifsglob.h b/fs/smb/client/cifsglob.h
+index 61292393bb37..5747e67c6a7a 100644
+--- a/fs/smb/client/cifsglob.h
++++ b/fs/smb/client/cifsglob.h
+@@ -1445,12 +1445,33 @@ struct cifs_fid {
+ 	bool purge_cache;
+ };
+ 
++struct cifs_lock_index {
++	struct cifsLockInfo *lock;
++	u64 max_end;
++};
++
+ struct cifs_fid_locks {
+ 	struct list_head llist;
+ 	struct cifsFileInfo *cfile;	/* fid that owns locks */
+ 	struct list_head locks;		/* locks held by fid above */
++	struct cifs_lock_index *index;
++	u64 max_end;
++	unsigned int nr_index;
++	unsigned int pending;
+ };
+ 
++/*
++ * An unlock can remove entries or move them to the front on failure.
++ * Keep max_end as a conservative bound for any locks that survive.
++ */
++static inline void cifs_drop_lock_index(struct cifs_fid_locks *fdlocks)
++{
++	kfree(fdlocks->index);
++	fdlocks->index = NULL;
++	fdlocks->nr_index = 0;
++	fdlocks->pending = 0;
++}
++
+ struct cifsFileInfo {
+ 	/* following two lists are protected by tcon->open_file_lock */
+ 	struct list_head tlist;	/* pointer to next fid owned by tcon */
+diff --git a/fs/smb/client/file.c b/fs/smb/client/file.c
+index d32f14b6c579..7772613f3a45 100644
+--- a/fs/smb/client/file.c
++++ b/fs/smb/client/file.c
+@@ -1234,6 +1234,7 @@ static void cifsFileInfo_put_final(struct cifsFileInfo *cifs_file)
+ 		kfree(li);
+ 	}
+ 	list_del(&cifs_file->llist->llist);
++	kfree(cifs_file->llist->index);
+ 	kfree(cifs_file->llist);
+ 	up_write(&cifsi->lock_sem);
+ 
+@@ -2169,6 +2170,57 @@ cifs_del_lock_waiters(struct cifsLockInfo *lock)
+ 	}
+ }
+ 
++#define CIFS_LOCK_INDEX_STRIDE	64
++
++/* Both the list and its optional index are protected by lock_sem. */
++static void cifs_append_lock(struct cifs_fid_locks *fdlocks, struct cifsLockInfo *lock)
++{
++	unsigned int n = fdlocks->nr_index;
++	struct cifs_lock_index *index;
++
++	if (list_empty(&fdlocks->locks))
++		fdlocks->max_end = 0;
++	list_add_tail(&lock->llist, &fdlocks->locks);
++	fdlocks->max_end = max(fdlocks->max_end, lock->offset + lock->length);
++	if (++fdlocks->pending < CIFS_LOCK_INDEX_STRIDE)
++		return;
++	fdlocks->pending = 0;
++
++	if (!n || is_power_of_2(n)) {
++		index = krealloc_array(fdlocks->index, n ? 2 * n : 1,
++				       sizeof(*index), GFP_NOWAIT | __GFP_NOWARN);
++		if (!index)
++			return;
++		fdlocks->index = index;
++	}
++	fdlocks->index[n].lock = lock;
++	fdlocks->index[n].max_end = fdlocks->max_end;
++	fdlocks->nr_index++;
++}
++
++/*
++ * Locks are in insertion order.  The maximum exclusive end of each
++ * prefix is monotonic even when ranges overlap or arrive out of order.
++ * Skip only prefixes that cannot contain a conflict.
++ */
++static struct cifsLockInfo *cifs_first_possible_lock(struct cifs_fid_locks *fdlocks,
++						     u64 offset)
++{
++	unsigned int lo = 0, hi = fdlocks->nr_index;
++
++	while (lo < hi) {
++		unsigned int mid = lo + (hi - lo) / 2;
++
++		if (fdlocks->index[mid].max_end <= offset)
++			lo = mid + 1;
++		else
++			hi = mid;
++	}
++	if (lo)
++		return list_next_entry(fdlocks->index[lo - 1].lock, llist);
++	return list_first_entry(&fdlocks->locks, struct cifsLockInfo, llist);
++}
++
+ #define CIFS_LOCK_OP	0
+ #define CIFS_READ_OP	1
+ #define CIFS_WRITE_OP	2
+@@ -2184,7 +2236,11 @@ cifs_find_fid_lock_conflict(struct cifs_fid_locks *fdlocks, __u64 offset,
+ 	struct cifsFileInfo *cur_cfile = fdlocks->cfile;
+ 	struct TCP_Server_Info *server = tlink_tcon(cfile->tlink)->ses->server;
+ 
+-	list_for_each_entry(li, &fdlocks->locks, llist) {
++	if (offset >= fdlocks->max_end)
++		return false;
++
++	li = cifs_first_possible_lock(fdlocks, offset);
++	list_for_each_entry_from(li, &fdlocks->locks, llist) {
+ 		if (offset + length <= li->offset ||
+ 		    offset >= li->offset + li->length)
+ 			continue;
+@@ -2277,7 +2333,7 @@ cifs_lock_add(struct cifsFileInfo *cfile, struct cifsLockInfo *lock)
+ {
+ 	struct cifsInodeInfo *cinode = CIFS_I(d_inode(cfile->dentry));
+ 	cifs_down_write(&cinode->lock_sem);
+-	list_add_tail(&lock->llist, &cfile->llist->locks);
++	cifs_append_lock(cfile->llist, lock);
+ 	up_write(&cinode->lock_sem);
+ }
+ 
+@@ -2306,7 +2362,7 @@ cifs_lock_add_if(struct cifsFileInfo *cfile, struct cifsLockInfo *lock,
+ 	if (!exist && cinode->can_cache_brlcks) {
+ 		struct cifs_tcon *tcon = tlink_tcon(cfile->tlink);
+ 
+-		list_add_tail(&lock->llist, &cfile->llist->locks);
++		cifs_append_lock(cfile->llist, lock);
+ 		trace_smb3_lock_cached(xid, cfile->fid.persistent_fid,
+ 				       tcon->tid, tcon->ses->Suid,
+ 				       lock->offset, lock->length,
+@@ -2807,6 +2863,7 @@ cifs_unlock_range(struct cifsFileInfo *cfile, struct file_lock *flock,
+ 		return -ENOMEM;
+ 
+ 	cifs_down_write(&cinode->lock_sem);
++	cifs_drop_lock_index(cfile->llist);
+ 	for (i = 0; i < 2; i++) {
+ 		cur = buf;
+ 		num = 0;
+diff --git a/fs/smb/client/smb2file.c b/fs/smb/client/smb2file.c
+index 764cfd894ad0..1a9e0e8d9d96 100644
+--- a/fs/smb/client/smb2file.c
++++ b/fs/smb/client/smb2file.c
+@@ -324,6 +324,7 @@ smb2_unlock_range(struct cifsFileInfo *cfile, struct file_lock *flock,
+ 	cur = buf;
+ 
+ 	cifs_down_write(&cinode->lock_sem);
++	cifs_drop_lock_index(cfile->llist);
+ 	list_for_each_entry_safe(li, tmp, &cfile->llist->locks, llist) {
+ 		if (flock->fl_start > li->offset ||
+ 		    (flock->fl_start + length) <
+-- 
+2.56.1
+

@@ -1,0 +1,98 @@
+From 0a3078c2fcadded8b88d167351658f27dccac657 Mon Sep 17 00:00:00 2001
+From: ChenXiaoSong <chenxiaosong@kylinos.cn>
+Date: Mon, 21 Dec 2026 00:48:09 +0800
+Subject: [PATCH 5/9] smb/client: skip UTF-8 decoding for ASCII bytes in
+ cifs_ci_hash()
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+On nocase mounts, hashing a path component calls the NLS decoder
+indirectly for every character. In UTF-8 an ASCII byte represents
+its own code point and consumes exactly one byte.
+
+Check the charset once per name and use the byte directly for ASCII.
+Keep the NLS decoder for other charsets and for every non-ASCII
+character, including malformed sequences. Feed the resulting value
+through the same cifs_toupper() and partial_name_hash() as before.
+
+Key Test Steps:
+
+  # Server (ksmbd exports /tmp/s_test as "test")
+  python: d = Path("/tmp/s_test/nocase-bench")
+          d.mkdir()
+          for i in range(128):
+              for fmt in ("Project-%04d-Report.txt",
+                          "项目-%04d-Résumé.txt"):
+                  (d / (fmt % i)).write_bytes(bytes(i + 1))
+
+  # Client (one reader on CPU 1, 128 warm dentries per set)
+  opts=vers=3.1.1,username=root,nosharesock,nounix,nocase
+  opts=$opts,iocharset=utf8,actimeo=600
+  mount -t cifs "//$server_ip/test" /mnt -o "$opts"
+  # ASCII and UTF-8 use the original names. Folded uses
+  # PROJECT-%04d-REPORT.TXT after caching Project-%04d-Report.txt.
+  C program: int fd = open("/mnt/nocase-bench", O_RDONLY | O_DIRECTORY);
+             for (i = 0; i < 128; i++)
+                 fstatat(fd, names[i], &st, 0);
+             close(fd);
+  umount /mnt
+
+Test Results (two 4-vCPU VMs):
+
+  Median fstatat calls/s over three 12-second runs per case.
+
+  Lookup         Before        After       Gain
+  ASCII      1,244,543    1,774,463    +42.58%
+  UTF-8      1,341,101    1,658,459    +23.66%
+  Folded       666,005      874,148    +31.25%
+---
+ fs/smb/client/dir.c | 16 +++++++++++++++-
+ 1 file changed, 15 insertions(+), 1 deletion(-)
+
+diff --git a/fs/smb/client/dir.c b/fs/smb/client/dir.c
+index c171d6b24d94..50655e5f69a9 100644
+--- a/fs/smb/client/dir.c
++++ b/fs/smb/client/dir.c
+@@ -7,6 +7,7 @@
+  *   Author(s): Steve French (sfrench@us.ibm.com)
+  *
+  */
++#include <linux/ctype.h>
+ #include <linux/fs.h>
+ #include <linux/stat.h>
+ #include <linux/slab.h>
+@@ -1004,16 +1005,29 @@ const struct dentry_operations cifs_dentry_ops = {
+ /* d_delete:       cifs_d_delete,      */ /* not needed except for debugging */
+ };
+ 
++/* ASCII bytes in UTF-8 are single-byte characters with the same value. */
++static inline int cifs_ci_char2uni(const struct nls_table *cp, bool utf8,
++				   const unsigned char *s, int len, wchar_t *c)
++{
++	if (utf8 && isascii(*s)) {
++		*c = *s;
++		return 1;
++	}
++	return cp->char2uni(s, len, c);
++}
++
+ static int cifs_ci_hash(const struct dentry *dentry, struct qstr *q)
+ {
+ 	struct nls_table *codepage = CIFS_SB(dentry->d_sb)->local_nls;
++	bool utf8 = !strcmp(codepage->charset, "utf8");
+ 	unsigned long hash;
+ 	wchar_t c;
+ 	int i, charlen;
+ 
+ 	hash = init_name_hash(dentry);
+ 	for (i = 0; i < q->len; i += charlen) {
+-		charlen = codepage->char2uni(&q->name[i], q->len - i, &c);
++		charlen = cifs_ci_char2uni(codepage, utf8, &q->name[i],
++					   q->len - i, &c);
+ 		/* error out if we can't convert the character */
+ 		if (unlikely(charlen < 0))
+ 			return charlen;
+-- 
+2.56.1
+

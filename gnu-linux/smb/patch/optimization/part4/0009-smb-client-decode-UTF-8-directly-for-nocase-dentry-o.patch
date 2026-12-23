@@ -1,0 +1,104 @@
+From e05600cba1d1921697edc1b00fe2a866951f2192 Mon Sep 17 00:00:00 2001
+From: ChenXiaoSong <chenxiaosong@kylinos.cn>
+Date: Wed, 23 Dec 2026 07:10:00 +0800
+Subject: [PATCH 09/22] smb/client: decode UTF-8 directly for nocase dentry
+ operations
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+The nocase hash and comparison helpers already know when the mount
+uses UTF-8. Each non-ASCII character still takes an indirect call
+through char2uni() to reach utf8_to_utf32().
+
+Call the decoder directly in that case. Match nls_utf8 by returning
+-EINVAL and a question mark for decoding errors and code points
+above MAX_WCHAR_T. Keep the ASCII path, Windows uppercase mapping
+and NLS callbacks for other codepages unchanged.
+
+Measure median cached fstatat calls per second in 20-second runs.
+Reboot both guests per build, then alternate module order on one
+boot. Prime each spelling, check inode and size and verify that
+the SMB request counts do not change during the sample.
+The UTF-8 ASCII and CP437 controls slowed down by 2.07% and 2.47%
+in the alternating runs, respectively.
+
+Key Test Steps:
+
+  # Server (ksmbd exports /tmp/s_test on tmpfs as "test")
+  python: d = Path("/tmp/s_test/nonascii-173e2aa")
+          d.mkdir()
+          doc = "项目资料-工程设计评审会议纪要-"
+          doc += "需求分析与性能测试报告-修订版-%04d.docx"
+          plan = "сводка-проекта-планирование-"
+          plan += "испытаний-%04d.txt"
+          for i in range(128):
+              for fmt in (doc, plan, "Project-%04d-Report.txt",
+                          "Rapport-été-%04d-Résumé.txt"):
+                  (d / (fmt % i)).write_bytes(bytes(i + 1))
+
+  # Client (CPU 1, 256 warm-up passes per sample)
+  opts=vers=3.1.1,username=root,nosharesock,cache=strict,nounix
+  opts=$opts,nocase,actimeo=600
+  # Use utf8 for the first three names, cp437 for the last.
+  # Look up the Cyrillic name in uppercase after priming it.
+  mount -t cifs "//$server_ip/test" /mnt -o "$opts,iocharset=$cp"
+  C program: fd = open("/mnt/nonascii-173e2aa", O_RDONLY | O_DIRECTORY);
+             for (i = 0; i < 128; i++)
+                     fstatat(fd, names[i], &st, 0);
+  umount /mnt
+
+Test Results (two 4-vCPU VMs):
+
+  Mode    Lookup    N  Before (calls/s)  After (calls/s)  Gain
+  reboot  CJK       6  972,502           1,264,457        +30.02%
+  reboot  Cyrillic  6  418,434           712,553          +70.29%
+  reboot  ASCII     6  1,949,231         1,875,759        -3.77%
+  reboot  CP437     6  1,290,763         1,224,443        -5.14%
+  cross   CJK       6  975,051           1,270,057        +30.26%
+  cross   Cyrillic  6  416,532           709,378          +70.31%
+  cross   ASCII     6  1,933,027         1,893,109        -2.07%
+  cross   CP437     6  1,250,235         1,219,386        -2.47%
+---
+ fs/smb/client/dir.c | 24 ++++++++++++++++++------
+ 1 file changed, 18 insertions(+), 6 deletions(-)
+
+diff --git a/fs/smb/client/dir.c b/fs/smb/client/dir.c
+index 4c59f18a0c9a..0f8ed55e1c8f 100644
+--- a/fs/smb/client/dir.c
++++ b/fs/smb/client/dir.c
+@@ -1010,13 +1010,25 @@ static inline int cifs_ci_char2upper(const struct nls_table *cp, bool utf8,
+ {
+ 	int n;
+ 
+-	/* For ASCII in UTF-8, toupper() matches the Windows uppercase table. */
+-	if (utf8 && isascii(*s)) {
+-		*c = toupper(*s);
+-		return 1;
+-	}
++	if (utf8) {
++		unicode_t u;
+ 
+-	n = cp->char2uni(s, len, c);
++		/* For ASCII, toupper() matches the Windows uppercase table. */
++		if (isascii(*s)) {
++			*c = toupper(*s);
++			return 1;
++		}
++
++		n = utf8_to_utf32(s, len, &u);
++		/* Match nls_utf8's char2uni() for invalid and non-BMP input. */
++		if (unlikely(n < 0 || u > MAX_WCHAR_T)) {
++			*c = '?';
++			return -EINVAL;
++		}
++		*c = u;
++	} else {
++		n = cp->char2uni(s, len, c);
++	}
+ 	if (n > 0)
+ 		*c = cifs_toupper(*c);
+ 	return n;
+-- 
+2.56.1
+
