@@ -19,6 +19,16 @@ do_tmux() {
 			usage
 			;;
 		esac
+	elif [ $# -eq 3 ]; then
+		local ai_arg=$3
+		case "$2" in
+		vm)
+			vm_tmux $1 $ai_arg
+			;;
+		*)
+			usage
+			;;
+		esac
 	elif [ $# -eq 1 ]; then
 		docker_tmux $1 true
 	else
@@ -55,17 +65,24 @@ docker_tmux() {
 
 vm_tmux() {
 	# 退出tmux立刻回到原来的环境
-	$ssh_cmd " \
-	. vm-ssh.sh ' \
-	export LC_ALL=zh_CN.UTF-8; \
-	if tmux has-session -t $1 2>/dev/null; then \
-		tmux att -t $1; \
-	else \
-		tmux new -t $1; \
-	fi \
-	'"
-	# 加上下面的，退出tmux不会立刻回到原来的环境
-	# exec bash'; exec bash -l"
+	if [ $# -eq 2 ]; then
+		$ssh_cmd " \
+		. vm-ssh.sh ' \
+		. ssh-from-ai.sh $2 \
+		'"
+	else
+		$ssh_cmd " \
+		. vm-ssh.sh ' \
+		export LC_ALL=zh_CN.UTF-8; \
+		if tmux has-session -t $1 2>/dev/null; then \
+			tmux att -t $1; \
+		else \
+			tmux new -t $1; \
+		fi \
+		'"
+		# 加上下面的，退出tmux不会立刻回到原来的环境
+		# exec bash'; exec bash -l"
+	fi
 }
 
 phys_tmux() {
@@ -89,7 +106,7 @@ case "$1" in
 	fi
 	;;
 2)
-	do_tmux ai vm
+	do_tmux ai vm $2
 	;;
 3)
 	do_tmux code non_root_docker
