@@ -204,6 +204,8 @@ fedora_docker()
 	passwd chenxiaosong
 	dnf install -y sudo
 	usermod -aG wheel chenxiaosong
+	echo 'chenxiaosong ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/chenxiaosong
+	chmod 440 /etc/sudoers.d/chenxiaosong
 
 	setup_nginx
 
