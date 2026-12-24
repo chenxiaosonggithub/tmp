@@ -8,6 +8,7 @@
 #	网页标题
 comm_tmp_array=(
 	1 1 tmp/PhD/wifi8-uhr.md PhD/wifi8-uhr.html "Wi-Fi 8超高可靠性通信（UHR）关键技术与实现机制"
+	1 1 tmp/PhD/important-notice.md PhD/important-notice.html "西电在职博士重要通知"
 )
 
 comm_array+=("${comm_tmp_array[@]}")
